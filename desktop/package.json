@@ -1,6 +1,6 @@
 {
   "name": "chill-mirroring-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Shows phone screens on this computer, several at once.",
   "private": true,
   "type": "module",

@@ -4,7 +4,7 @@
 
 Shows the screens of your Android phones on your computer, several at once, with or without their sound. Phones connect straight to your computer over your own Wi-Fi: no account, no cable, no ADB, no server in between.
 
-- **Works now:** Linux computer, Android 10 or newer. Tested so far on an Android 14 emulator and with nine simulated phones for 10 minutes, not yet on a real phone.
+- **Works now:** Linux computer, Android 10 or newer. Tested so far on one real phone (Infinix NOTE 40), an Android 14 emulator, and with nine simulated phones for 10 minutes.
 - **Not yet:** iPhone, Windows and Mac.
 
 ## Install
@@ -12,7 +12,7 @@ Shows the screens of your Android phones on your computer, several at once, with
 **Computer (Ubuntu or Debian)**
 
 ```bash
-sudo apt install ./chill-mirroring_1.0.0_amd64.deb
+sudo apt install ./chill-mirroring_1.0.1_amd64.deb
 ```
 
 **Phone**

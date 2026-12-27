@@ -19,6 +19,7 @@ Things the design left open or that testing showed. Each line says what was deci
 ## How it is built
 
 - **The computer decodes video in software.** The hardware decoder crashed on the computer this was built on. Cost: more processor use.
+- **Each picture is shown as soon as it arrives.** Before, a real phone's pictures waited up to 1.1 seconds after small Wi-Fi hiccups, although only about 0.1 was needed; now about 0.003, 0.09 at worst. Cost: on bad Wi-Fi the picture may stutter instead of lagging.
 - **Only Wi-Fi and cable addresses are announced to phones,** not those of containers or VPNs, which a phone can't reach.
 - **Old sound is thrown away when sharing starts,** or the sound would lag 1 to 2 seconds behind.
 - **The video element gets its stream only once there is something to show,** or the window never finishes loading.
@@ -45,4 +46,4 @@ Things the design left open or that testing showed. Each line says what was deci
 
 ## Not tested yet
 
-A real Android phone, this computer's firewall with a real phone, protected apps, and Android versions other than 14.
+How sound, rotation and reconnecting feel on a real phone (the picture and its delay were measured on an Infinix NOTE 40), video over Tailscale, and protected apps.

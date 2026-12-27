@@ -12,6 +12,7 @@ export type FakePhone = {
   dropNetwork(): Promise<void>;
   reconnect(): Promise<void>;
   rotate(): Promise<void>;
+  hiccup(ms: number): Promise<void>;
   dispose(): Promise<void>;
 };
 
@@ -21,6 +22,7 @@ type PhonePage = Window & {
   phoneMessage(message: ComputerMessage): Promise<void>;
   phoneClose(): void;
   phoneRotate(): void;
+  phoneHiccup(ms: number): void;
 };
 
 async function initialise(page: Page, number: number, audio: boolean) {
@@ -55,6 +57,16 @@ async function initialise(page: Page, number: number, audio: boolean) {
       for (const track of destination.stream.getAudioTracks()) stream.addTrack(track);
     }
 
+    // Holds the encoded pictures back for a while and then sends them all at once, like a Wi-Fi hiccup.
+    const hold = new Worker(URL.createObjectURL(new Blob([`
+      let held = Promise.resolve();
+      onmessage = ({ data }) => { held = new Promise(done => setTimeout(done, data)); };
+      onrtctransform = ({ transformer: { readable, writable } }) => readable.pipeThrough(new TransformStream({
+        async transform(picture, out) { await held; out.enqueue(picture); },
+      })).pipeTo(writable);
+    `])));
+    api.phoneHiccup = ms => hold.postMessage(ms);
+
     let peer: RTCPeerConnection | undefined;
     let candidates: RTCIceCandidateInit[] = [];
     api.phoneClose = () => {
@@ -71,7 +83,10 @@ async function initialise(page: Page, number: number, audio: boolean) {
         api.phoneClose();
         const connection = new RTCPeerConnection({ iceServers: [] });
         peer = connection;
-        for (const track of stream.getTracks()) connection.addTrack(track, stream);
+        for (const track of stream.getTracks()) {
+          const sender = connection.addTrack(track, stream);
+          if (track.kind === 'video') sender.transform = new RTCRtpScriptTransform(hold);
+        }
         connection.onicecandidate = event => {
           if (event.candidate && peer === connection) {
             const { candidate, sdpMid, sdpMLineIndex } = event.candidate;
@@ -165,6 +180,7 @@ async function makePhone(browser: Browser, name: string, number: number, audio: 
       dropNetwork: () => close(false),
       reconnect,
       rotate: () => page.evaluate(() => (window as unknown as PhonePage).phoneRotate()),
+      hiccup: ms => page.evaluate(ms => (window as unknown as PhonePage).phoneHiccup(ms), ms),
       dispose: async () => { await close(true); await page.close(); },
     };
   } catch (error) {

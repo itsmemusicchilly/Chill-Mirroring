@@ -159,11 +159,11 @@ test('a lost phone shows "Reconnecting", then leaves after 10 seconds; one that 
   await expect(tile(page, b!)).toBeVisible();
 });
 
-test('if port 47100 is taken, the window says so', async ({ rig }) => {
-  const occupied = await reservePort(47100);
+test('if its port is taken, the window says so', async ({ rig }) => {
+  const occupied = await reservePort(rig.port);
   try {
-    const page = await rig.launch(47100);
-    await expect(page.locator('#problem')).toHaveText('Port 47100 is already in use. Close the other app using it and restart.');
+    const page = await rig.launch();
+    await expect(page.locator('#problem')).toHaveText(`Port ${rig.port} is already in use. Close the other app using it and restart.`);
     await expect(page.locator('#problem')).toBeVisible();
   } finally {
     await rig.closeApp();
@@ -255,4 +255,22 @@ test('the app contacts nothing on the internet', async ({ rig }) => {
     proxy.closeAllConnections();
     proxy.close();
   }
+});
+
+test('a Wi-Fi hiccup leaves no lasting delay', async ({ rig }) => {
+  const page = await rig.launch();
+  const [phone] = await add(page, rig, 1);
+  await playing(page);
+  await phone!.hiccup(1000);
+  await page.waitForTimeout(1500);
+  // How long each picture waits in the app between arriving and being shown.
+  const waits = await page.evaluate(() => new Promise<number[]>(resolve => {
+    const video = document.querySelector<HTMLVideoElement>('#grid video')!, waits: number[] = [];
+    const next = (now: number, { receiveTime }: VideoFrameCallbackMetadata) => {
+      if (waits.push(now - receiveTime!) === 30) resolve(waits);
+      else video.requestVideoFrameCallback(next);
+    };
+    video.requestVideoFrameCallback(next);
+  }));
+  expect(waits.sort((a, b) => a - b)[15]).toBeLessThan(80);
 });

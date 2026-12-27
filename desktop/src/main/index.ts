@@ -19,6 +19,8 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 's
 
 app.commandLine.appendSwitch('disable-accelerated-video-decode');
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
+// Shows each picture as soon as it arrives. Otherwise Chromium waits longer after every Wi-Fi hiccup, over a second on a real phone.
+app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/');
 
 const secureWebPreferences = {
   contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false,
