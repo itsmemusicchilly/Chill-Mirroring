@@ -124,6 +124,7 @@ On the computer you can:
 | "Port 47100 is already in use" | Close the other copy of the app |
 | Mirroring360 says it can't connect | Click **Accept** on the computer, and add the firewall rule for port 7100 above |
 | Mirroring360 shows a picture but no sound | Set **Audio source** to **Playing apps** in Mirroring360's settings, then share again |
+| One Android phone freezes and drops within half a minute, every time | On Linux, run `journalctl -b \| grep "Failed to set TPK"`. If it finds lines, the Wi-Fi card can't handle direct links to phones: turn them off with `sudo wpa_cli -i <Wi-Fi name> set tdls_disabled 1` (`ip link` shows the name, such as `wlp4s0`). This lasts until the computer restarts |
 | "Mirroring360 can't connect: port 7100 is already in use" | Close the other program that receives screens, such as a separate UxPlay, then reopen the app |
 
 ## Build it yourself
