@@ -4,13 +4,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { startFakePhones } from '../fake-phone.ts';
 import type { FakePhone } from '../fake-phone.ts';
 
 export { expect };
 
 const desktop = fileURLToPath(new URL('../../', import.meta.url));
+const fakeUxplay = fileURLToPath(new URL('../fake-uxplay.mjs', import.meta.url));
 
 export async function reservePort(port: number) {
   const server = createServer();
@@ -26,9 +27,11 @@ export async function reservePort(port: number) {
 
 export type Fixture = {
   port: number;
-  launch(port?: number, extraArgs?: string[]): Promise<Page>;
+  launch(port?: number, extraArgs?: string[], env?: Record<string, string>): Promise<Page>;
   app(): ElectronApplication;
   closeApp(): Promise<void>;
+  // Sends a command to the fake UxPlay of copy n and waits for its `ok`.
+  iphone(n: number, command: string): Promise<void>;
   phones(count: number, audio?: boolean, names?: string[], audioTrack?: boolean): Promise<FakePhone[]>;
 };
 
@@ -37,6 +40,7 @@ export const test = base.extend<{ rig: Fixture }>({
     const dir = await mkdtemp(join(tmpdir(), 'chill-grid-'));
     // One port per worker, below the range the system hands out, so nothing else can take it in between.
     const port = 27200 + info.parallelIndex;
+    const airplayPort = 27400 + 100 * info.parallelIndex;
     let app: ElectronApplication | undefined;
     const phones: FakePhone[] = [];
     async function closeApp() {
@@ -48,11 +52,11 @@ export const test = base.extend<{ rig: Fixture }>({
     try {
       await use({
         port,
-        async launch(override = port, extraArgs = []) {
+        async launch(override = port, extraArgs = [], extraEnv = {}) {
           app = await _electron.launch({
             cwd: desktop,
             args: ['.', `--user-data-dir=${dir}`, '--mute-audio', ...extraArgs],
-            env: { ...process.env, CHILL_PORT: String(override) },
+            env: { ...process.env, CHILL_PORT: String(override), CHILL_UXPLAY: fakeUxplay, CHILL_AIRPLAY_PORT: String(airplayPort), ...extraEnv },
           });
           const page = await app.firstWindow();
           await page.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/dist/index.html'));
@@ -64,6 +68,29 @@ export const test = base.extend<{ rig: Fixture }>({
           return app;
         },
         closeApp,
+        async iphone(n, command) {
+          // The copy may still be starting, so keep trying to reach it.
+          const deadline = Date.now() + 10_000;
+          for (;;) {
+            try {
+              return await new Promise<void>((resolve, reject) => {
+                const socket = connect(airplayPort + 10 * n, '127.0.0.1');
+                let reply = '';
+                socket.setEncoding('utf8');
+                socket.once('error', reject);
+                socket.once('close', () => reject(new Error(`Copy ${n} closed without answering`)));
+                socket.on('data', data => {
+                  reply += data;
+                  if (reply.includes('ok')) { socket.destroy(); resolve(); }
+                });
+                socket.once('connect', () => socket.write(`${command}\n`));
+              });
+            } catch (error) {
+              if (Date.now() > deadline) throw error;
+              await new Promise(resolve => setTimeout(resolve, 200));
+            }
+          }
+        },
         async phones(count, audio = false, names, audioTrack) {
           const added = await startFakePhones({ count, audio, names, port, audioTrack });
           phones.push(...added);

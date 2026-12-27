@@ -13,6 +13,27 @@ linux:
   category: AudioVideo
   executableName: chill-mirroring
   syncDesktopName: true
+  extraResources:
+    - from: uxplay/out
+      to: uxplay
   maintainer: Chill Mirroring <none@localhost>
 deb:
   artifactName: chill-mirroring_${version}_${arch}.deb
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - avahi-daemon
+    - libavahi-compat-libdnssd1
+    - libplist-2.0-4
+    - libssl3t64 | libssl3
+    - gstreamer1.0-plugins-base
+    - gstreamer1.0-plugins-good
+    - gstreamer1.0-plugins-bad
+    - gstreamer1.0-libav

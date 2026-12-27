@@ -1,7 +1,7 @@
 // Talks to the real UxPlay the way a device does. Runs once uxplay/build.sh has built it.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createCipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, sign } from 'node:crypto';
+import { createCipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
@@ -15,14 +15,79 @@ const program = fileURLToPath(new URL('../uxplay/out/uxplay', import.meta.url));
 const skip = existsSync(program) ? false : 'uxplay/build.sh has not been run';
 const raw = (key: KeyObject) => new Uint8Array(key.export({ type: 'spki', format: 'der' }) as Buffer).subarray(-32);
 const id = 'AA:BB:CC:DD:EE:FF';
-// The request that starts a session: a binary property list with deviceID (as above), model iPad, name Stranger, and empty ekey and eiv.
-const start = Buffer.from('YnBsaXN0MDDVAQIDBAUGBwgJClhkZXZpY2VJRFNlaXZUZWtleVVtb2RlbFRuYW1lXxARQUE6QkI6Q0M6REQ6RUU6RkZPEBAAAAAAAAAAAAAAAAAAAAAATxBIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVGlQYWRYU3RyYW5nZXIIExwgJSswRFeipwAAAAAAAAEBAAAAAAAAAAsAAAAAAAAAAAAAAAAAAACw', 'base64');
+type Dict = Record<string, string | Buffer>;
+
+// Apple's binary property lists, as far as one flat dictionary of short texts and data needs them.
+function plist(dict: Dict) {
+  const item = (value: string | Buffer) => {
+    const data = Buffer.from(value), kind = typeof value === 'string' ? 0x50 : 0x40;
+    return Buffer.concat([Buffer.from([kind | 15, 0x11, data.length >> 8, data.length & 255]), data]);
+  };
+  const keys = Object.keys(dict), n = keys.length;
+  const objects = [Buffer.from([0xd0 | n, ...keys.map((_, i) => 1 + i), ...keys.map((_, i) => 1 + n + i)]),
+    ...keys.map(item), ...Object.values(dict).map(item)];
+  let at = 8;
+  const table = Buffer.concat(objects.map(object => { const where = Buffer.alloc(2); where.writeUInt16BE(at); at += object.length; return where; }));
+  const trailer = Buffer.alloc(32);
+  trailer[6] = 2;
+  trailer[7] = 1;
+  trailer[15] = objects.length;
+  trailer.writeUInt16BE(at, 30);
+  return Buffer.concat([Buffer.from('bplist00'), ...objects, table, trailer]);
+}
+function unplist(b: Buffer): Record<string, Buffer> {
+  const end = b.length - 32, size = b[end + 6]!, table = b.readUInt32BE(end + 28);
+  const at = (i: number) => b.readUIntBE(table + i * size, size);
+  const item = (i: number) => {
+    let start = at(i), length = b[start++]! & 15;
+    if (length === 15) { const bytes = 1 << (b[start++]! & 15); length = b.readUIntBE(start, bytes); start += bytes; }
+    return b.subarray(start, start + length);
+  };
+  const top = at(0), n = b[top]! & 15;
+  return Object.fromEntries(Array.from({ length: n }, (_, i) => [item(b[top + 1 + i]!).toString(), item(b[top + 1 + n + i]!)]));
+}
+
+// The request that starts a session.
+const start = plist({ deviceID: id, model: 'iPad', name: 'Stranger', ekey: Buffer.alloc(72), eiv: Buffer.alloc(16) });
+
+// What an iPhone does with the code typed on it (SRP-6a with SHA-1, RFC 5054's 2048-bit group, and Apple's longer key).
+const N = BigInt('0x' + [
+  'AC6BDB41324A9A9BF166DE5E1389582FAF72B6651987EE07FC3192943DB56050A37329CBB4A099ED8193E0757767A13DD52312AB4B03310DCD7F48A9DA04FD50',
+  'E8083969EDB767B0CF6095179A163AB3661A05FBD5FAAAE82918A9962F0B93B855F97993EC975EEAA80D740ADBF4FF747359D041D5C33EA71D281E446B14773B',
+  'CA97B43A23FB801676BD207A436C6481F1D2B9078717461A5B9D32E688F87748544523B524B0D57D5EA77A2775D2ECFA032CFBDBF52FB3786160279004E57AE6',
+  'AF874E7303CE53299CCC041C7BC308D82A5698F3A8D0C38271AE35F8E9DBFBB694B5C803D89F7AE435DE236D525F54759B65E372FCD68EF20FA7111F9E4AFF73',
+].join(''));
+const sha1 = (...parts: (Buffer | string)[]) => parts.reduce((hash, part) => hash.update(part), createHash('sha1')).digest();
+const number = (b: Buffer) => BigInt('0x' + b.toString('hex'));
+const bytes = (n: bigint, size = 0) => { const hex = n.toString(16); return Buffer.from(hex.padStart(Math.max(size * 2, hex.length + hex.length % 2), '0'), 'hex'); };
+function power(base: bigint, exponent: bigint) {
+  let result = 1n;
+  for (base %= N; exponent > 0n; exponent >>= 1n, base = base * base % N) if (exponent & 1n) result = result * base % N;
+  return result;
+}
+async function typeCode(line: Line, code: string, key: Buffer) {
+  const ask = async (dict: Dict) => line.ask('POST', '/pair-setup-pin', plist(dict));
+  const { pk, salt } = unplist((await ask({ method: 'pin', user: id })).body);
+  const a = number(randomBytes(32)), A = power(2n, a), B = number(pk!), s = bytes(number(salt!));
+  const x = number(sha1(s, sha1(`${id}:${code}`))), k = number(sha1(bytes(N), bytes(2n, 256))), u = number(sha1(bytes(A, 256), bytes(B, 256)));
+  const S = bytes(power(((B - k * power(2n, x)) % N + N) % N, a + u * x));
+  const K = Buffer.concat([sha1(S, Buffer.from([0, 0, 0, 0])), sha1(S, Buffer.from([0, 0, 0, 1]))]);
+  const mix = sha1(bytes(N)).map((byte, i) => byte ^ sha1(bytes(2n))[i]!);
+  const answer = await ask({ pk: bytes(A), proof: sha1(Buffer.from(mix), sha1(id), s, bytes(A), bytes(B), K) });
+  if (answer.code !== 200) return answer.code;
+  const derive = (text: string) => createHash('sha512').update(text).update(K).digest().subarray(0, 16);
+  const iv = derive('Pair-Setup-AES-IV');
+  iv[15] = (iv[15]! + 1) & 255;
+  const aes = createCipheriv('aes-128-gcm', derive('Pair-Setup-AES-Key'), iv);
+  const epk = Buffer.concat([aes.update(key), aes.final()]);
+  return (await ask({ epk, authTag: aes.getAuthTag() })).code;
+}
 
 function device() {
   const ed = generateKeyPairSync('ed25519'), x = generateKeyPairSync('x25519');
   const hello = Buffer.concat([Buffer.from([1, 0, 0, 0]), raw(x.publicKey), raw(ed.publicKey)]);
   return {
-    key: Buffer.from(raw(ed.publicKey)).toString('base64'),
+    key: Buffer.from(raw(ed.publicKey)),
     hello,
     async verified(line: Line) {
       const { body } = await line.ask('POST', '/pair-verify', hello);
@@ -51,7 +116,7 @@ async function dial(port: number) {
     close: () => socket.destroy(),
     async ask(method: string, url: string, body = Buffer.alloc(0)) {
       got = Buffer.alloc(0);
-      socket.write(Buffer.concat([Buffer.from(`${method} ${url} RTSP/1.0\r\nCSeq: ${++n}\r\nContent-Length: ${body.length}\r\n\r\n`), body]));
+      socket.write(Buffer.concat([Buffer.from(`${method} ${url} RTSP/1.0\r\nCSeq: ${++n}\r\nContent-Type: application/x-apple-binary-plist\r\nContent-Length: ${body.length}\r\n\r\n`), body]));
       for (const until = Date.now() + 2000; Date.now() < until && !over; await new Promise(done => setTimeout(done, 10))) {
         const end = got.indexOf('\r\n\r\n');
         if (end < 0) continue;
@@ -63,9 +128,9 @@ async function dial(port: number) {
   };
 }
 
-async function uxplay(t: TestContext, port: number, remembered?: string) {
+async function uxplay(t: TestContext, port: number, remembered?: Buffer) {
   const dir = mkdtempSync(join(tmpdir(), 'chill-uxplay-'));
-  if (remembered) writeFileSync(join(dir, 'clients'), `${remembered},${id},Known\n`);
+  if (remembered) writeFileSync(join(dir, 'clients'), `${remembered.toString('base64')},${id},Known\n`);
   const child = spawn(program, ['-n', 'Chill Test', '-nh', '-p', String(port), '-m', '02:11:22:33:44:66', '-key', join(dir, 'key'),
     '-pin', '-reg', join(dir, 'clients'), '-vs', '0', '-as', '0'], { env: { ...process.env, UXPLAYRC: '/dev/null' } });
   let output = '';
@@ -75,8 +140,10 @@ async function uxplay(t: TestContext, port: number, remembered?: string) {
     rmSync(dir, { recursive: true, force: true });
   });
   const says = async (text: string | RegExp, ms = 5000) => {
-    for (const until = Date.now() + ms; Date.now() < until; await new Promise(done => setTimeout(done, 20))) if (output.match(text)) return true;
-    return false;
+    for (const until = Date.now() + ms; Date.now() < until; await new Promise(done => setTimeout(done, 20))) {
+      const found = output.match(text);
+      if (found) return found;
+    }
   };
   assert.ok(await says('Initialized server socket'), output);
   return { says, line: () => dial(port + 1) };
@@ -92,8 +159,8 @@ test('UxPlay refuses a device that never entered a code, whichever way it asks',
   await b.ask('POST', '/pair-verify', stranger.hello);
   assert.equal(await stranger.verified(b), false, 'verification asked twice');
   b.close();
-  assert.equal((await (await line()).ask('SETUP', 'rtsp://x/1', start)).code, 470, 'straight to the start');
-  assert.equal(await says('connection request from', 300), false);
+  assert.equal((await (await line()).ask('SETUP', 'rtsp://x/1', start)).code, 401, 'straight to the start');
+  assert.equal(await says('connection request from', 300), undefined);
 });
 
 test('UxPlay lets a remembered device in without a code', { skip }, async t => {
@@ -105,8 +172,27 @@ test('UxPlay lets a remembered device in without a code', { skip }, async t => {
   assert.ok(await says(/^connection request from Stranger \(iPad\) with deviceID = AA:BB:CC:DD:EE:FF$/m));
 });
 
-test('UxPlay reports the code straight away', { skip }, async t => {
+test('the right code lets a device in and is only needed once', { skip }, async t => {
   const { says, line } = await uxplay(t, 27270);
-  assert.equal((await (await line()).ask('POST', '/pair-pin-start')).code, 200);
-  assert.ok(await says(/^\*\*\* CLIENT MUST NOW ENTER PIN = "\d{4}" AS AIRPLAY PASSWORD$/m));
+  const ipad = device(), first = await line();
+  await first.ask('POST', '/pair-pin-start');
+  const code = (await says(/^\*\*\* CLIENT MUST NOW ENTER PIN = "(\d{4})" AS AIRPLAY PASSWORD$/m))?.[1];
+  assert.ok(code, 'the code is reported straight away');
+  assert.equal(await typeCode(first, code, ipad.key), 200);
+  assert.equal(await ipad.verified(first), true);
+  void first.ask('SETUP', 'rtsp://x/1', start);
+  assert.ok(await says('registered new client: Stranger'));
+  first.close();
+
+  assert.equal(await ipad.verified(await line()), true, 'next time');
+});
+
+test('a wrong code is refused', { skip }, async t => {
+  const { says, line } = await uxplay(t, 27260);
+  const stranger = device(), first = await line();
+  await first.ask('POST', '/pair-pin-start');
+  const code = (await says(/ENTER PIN = "(\d{4})"/))?.[1];
+  assert.equal(await typeCode(first, code === '1234' ? '4321' : '1234', stranger.key), 470);
+  assert.equal(await stranger.verified(first), false);
+  assert.equal((await first.ask('SETUP', 'rtsp://x/1', start)).code, 401);
 });

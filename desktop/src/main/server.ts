@@ -7,7 +7,7 @@ import type { PhoneMessage, ComputerMessage } from '../shared/protocol.ts';
 export type ServerEvent =
   | { kind: 'request'; connId: string; name: string }
   | { kind: 'request-gone'; connId: string }
-  | { kind: 'connected'; deviceId: string; name: string; audio: boolean }
+  | { kind: 'connected'; deviceId: string; name: string; audio: boolean; slot?: string }
   | { kind: 'signal'; deviceId: string; message: PhoneMessage }
   | { kind: 'dropped' | 'stopped'; deviceId: string };
 

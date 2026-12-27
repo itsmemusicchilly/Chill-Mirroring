@@ -2,20 +2,23 @@
 
 <img src="desktop/assets/icon.png" width="96" alt="Chill Mirroring icon">
 
-Shows the screens of your Android phones on your computer, several at once, with or without their sound. Phones connect straight to your computer over your own Wi-Fi: no account, no cable, no ADB, no server in between.
+Shows the screens of your phones and tablets on your computer, several at once, with or without their sound. They connect straight to your computer over your own Wi-Fi: no account, no cable, no ADB, no server in between. Android uses a small app; iPhone and iPad use their own Screen Mirroring button.
 
 - **Works now:** Linux computer, Android 10 or newer. Tested so far on one real phone (Infinix NOTE 40), an Android 14 emulator, and with nine simulated phones for 10 minutes.
-- **Not yet:** iPhone, Windows and Mac.
+- **New, not yet tried on a real device:** iPhone and iPad. Tested with simulated ones only.
+- **Not yet:** Windows and Mac.
 
 ## Install
 
 **Computer (Ubuntu or Debian)**
 
 ```bash
-sudo apt install ./chill-mirroring_1.0.1_amd64.deb
+sudo apt install ./chill-mirroring_1.1.0_amd64.deb
 ```
 
-**Phone**
+**iPhone and iPad** need nothing installed.
+
+**Android phone**
 
 1. Copy `chill-mirroring.apk` to the phone and open it.
 2. Android asks whether to allow installing from this source. Allow it for the app you opened the file with.
@@ -41,9 +44,23 @@ sudo ufw allow from 192.168.1.0/24 to any port 47100 proto tcp comment 'Chill Mi
 sudo ufw allow from 192.168.1.0/24 to any port 5353 proto udp comment 'Chill Mirroring finds phones'
 ```
 
-The first one lets phones connect. The second lets them find the computer by name; without it you can still type the address. To undo them, run the same commands with `delete` after `ufw`.
+The first one lets Android phones connect. The second lets phones find the computer by name; on Android you can type the address instead, but an iPhone or iPad needs it.
+
+For iPhone and iPad, two more:
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 47110:47199 proto tcp comment 'Chill Mirroring iPhone'
+```
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 47110:47199 proto udp comment 'Chill Mirroring iPhone'
+```
+
+To undo any of them, run the same command with `delete` after `ufw`.
 
 ## Share a screen
+
+**From Android**
 
 1. Open Chill Mirroring on the computer, then on the phone. Both must be on the same network.
 2. On the phone, pick your computer, or tap **Type an address** and enter the one shown under **Add phone**.
@@ -52,18 +69,27 @@ The first one lets phones connect. The second lets them find the computer by nam
 
 To stop, tap **Stop** on the phone (in the app or its notification), or click **X** on the computer.
 
+**From an iPhone or iPad**
+
+1. Open Chill Mirroring on the computer. Both must be on the same network.
+2. Open Control Centre (swipe down from the top right corner), tap **Screen Mirroring**, and pick **Chill Mirroring**. For a second one at the same time, pick **Chill Mirroring 2**, and so on up to nine.
+3. The first time, type the 4-digit code shown on the computer. Each name asks for its own code once.
+
+To stop, tap **Screen Mirroring** again and then **Stop Mirroring**, or click **X** on the computer.
+
 On the computer you can:
 
 - **Rearrange:** drag a tile onto another, or press Ctrl+Left or Ctrl+Right.
 - **Change the layout:** Standard, Side by side, or One big.
 - **Use separate windows:** **Windows** gives every phone its own; the arrow button on a tile does it for one phone.
 - **Mute** one phone with its speaker button.
-- **Forget all phones** (under **Add phone**), so each must be accepted again.
+- **Forget all phones** (under **Add phone**), so each must be accepted, or type a code, again.
 
 ## Limits
 
-- Sound also keeps playing on the phone. Turn the phone's volume down to avoid an echo.
+- Sound also keeps playing on an Android phone. Turn its volume down to avoid an echo. An iPhone or iPad always sends its sound; mute it with its speaker button on the computer.
 - Some apps don't allow their sound to be shared, and protected video shows black. Android decides this.
+- On iPhone and iPad, some video apps switch to sending only their video, or nothing, when mirroring. Protected video shows black.
 - Android asks for permission every time you start sharing.
 - Swiping the phone app away doesn't stop sharing, because the notification still has **Stop**. If you turned its notifications off, swiping it away does stop sharing.
 - Guest and office Wi-Fi often stop devices from seeing each other. Use a home network or a hotspot.
@@ -76,12 +102,18 @@ On the computer you can:
 |---|---|
 | The computer isn't in the list | Check both are on the same Wi-Fi, then type the address |
 | "Couldn't reach" | Open the firewall as above, and check the computer's app is open |
+| "Chill Mirroring" isn't under Screen Mirroring | Check both are on the same Wi-Fi, look under **Add phone** for a message, and open the firewall as above |
+| The iPhone finds it but can't connect | Add the two iPhone firewall rules above |
 | "Computer changed" | Choose **Forget** only if you reset or reinstalled that computer |
 | "Port 47100 is already in use" | Close the other copy of the app |
 
 ## Build it yourself
 
-Computer app, in `desktop/` (Node 26):
+Computer app, in `desktop/` (Node 26). First the part for iPhone and iPad, once; the top of the script lists what it needs:
+
+```bash
+./uxplay/build.sh
+```
 
 ```bash
 npm install && npm run dist
@@ -98,5 +130,9 @@ Phone app, in `android/` (JDK 21 and the Android SDK):
 The APK ends up in `android/app/build/outputs/apk/release/`. Android only installs an update that was built on the same computer as the version on the phone, because it is signed with that computer's own debug key.
 
 To change the icon, replace `desktop/assets/oc.png` and run `node assets/make-icon.mjs` in `desktop/`.
+
+## Other people's work
+
+iPhone and iPad support runs [UxPlay](https://github.com/FDH2/UxPlay) 1.74 (not released yet, so built from its source at a fixed point) as a separate program, under the GPLv3; its licence is installed next to it. `desktop/uxplay/chill.patch` holds our changes. UxPlay's own README says the legal status of the library it uses for Apple's FairPlay is unclear. That is fine for trying at home, but look into it before you publish or sell this app.
 
 The design is in [docs/superpowers/specs](docs/superpowers/specs/2026-12-27-chill-mirroring-design.md).

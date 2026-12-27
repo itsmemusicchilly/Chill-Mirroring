@@ -1,11 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { AirplayEvent } from './main/airplay.ts';
 import type { ServerEvent } from './main/server.ts';
 import type { ComputerMessage } from './shared/protocol.ts';
 import type { LayoutName } from './shared/layout.ts';
 
 type State = { layout: LayoutName; view: 'grid' | 'windows'; order: string[] };
 export type Chill = {
-  onEvent(cb: (e: ServerEvent | { kind: 'problem'; text: string }) => void): void;
+  onEvent(cb: (e: ServerEvent | AirplayEvent | { kind: 'problem'; text: string }) => void): void;
   accept(connId: string): void;
   decline(connId: string): void;
   send(deviceId: string, m: ComputerMessage): void;

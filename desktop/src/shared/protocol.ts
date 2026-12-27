@@ -8,6 +8,10 @@ export type ComputerMessage =
   | { type: 'pending' } | { type: 'accepted'; token: string } | { type: 'declined' }
   | { type: 'answer'; sdp: string } | Ice | { type: 'stop' };
 
+export function cleanName(name: string): string {
+  return Array.from(name.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim()).slice(0, 64).join('');
+}
+
 export function parsePhoneMessage(raw: string): PhoneMessage | null {
   if (new TextEncoder().encode(raw).length > MAX_MESSAGE_BYTES) return null;
 
@@ -29,9 +33,9 @@ export function parsePhoneMessage(raw: string): PhoneMessage | null {
         || typeof name !== 'string' || typeof audio !== 'boolean'
         || (token !== undefined && typeof token !== 'string')) return null;
 
-      const cleanName = Array.from(name.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim()).slice(0, 64).join('');
-      if (!cleanName) return null;
-      return { type: 'hello', v, deviceId, name: cleanName, audio, ...(token === undefined ? {} : { token }) };
+      const cleaned = cleanName(name);
+      if (!cleaned) return null;
+      return { type: 'hello', v, deviceId, name: cleaned, audio, ...(token === undefined ? {} : { token }) };
     }
     case 'offer':
       return typeof message.sdp === 'string' ? { type: 'offer', sdp: message.sdp } : null;

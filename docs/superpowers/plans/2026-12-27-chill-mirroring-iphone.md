@@ -6,7 +6,7 @@
 
 **Architecture:** The main process runs one UxPlay per iPhone plus one spare. Each copy sends H.264 and Opus as RTP over TCP to a bridge (werift) in the main process, which offers them to the main page over WebRTC. The page answers in advance, because an iPhone sends a full picture only once, at the start.
 
-**Tech Stack:** UxPlay 1.73.7 (built by `desktop/uxplay/build.sh`, with `chill.patch`), werift 0.29.4, the existing Electron app.
+**Tech Stack:** UxPlay 1.74 before its release (first 1.73.7, which refuses correct codes; built by `desktop/uxplay/build.sh`, with `chill.patch`), werift 0.29.4, the existing Electron app.
 
 **Spec:** `docs/superpowers/specs/2026-12-27-chill-mirroring-design.md`. Look and copy: `docs/design/ui.md` (rows "New iPhone code", "Setup panel", "Errors"); no new design is needed.
 

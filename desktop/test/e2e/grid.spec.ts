@@ -4,7 +4,7 @@ import { accept, add, expect, layout, order, playing, rememberVideos, request, r
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-test('an empty grid shows the Android steps and this computer\'s address', async ({ rig }) => {
+test('an empty grid shows the steps for each kind of phone and this computer\'s address', async ({ rig }) => {
   const page = await rig.launch();
   const empty = page.locator('#empty');
   await expect(empty).toContainText('Android: Install the app from its APK, open it, and pick this computer.');
@@ -13,7 +13,7 @@ test('an empty grid shows the Android steps and this computer\'s address', async
     .map(entry => entry.address);
   const text = await empty.innerText();
   expect(addresses.some(address => text.includes(address))).toBe(true);
-  await expect(page.locator('body')).not.toContainText('iPhone');
+  await expect(empty).toContainText('iPhone or iPad: Open Control Centre, tap Screen Mirroring, and pick “Chill Mirroring”.');
   await page.getByRole('button', { name: 'Add phone' }).click();
   await expect(page.locator('#add-phone')).toBeVisible();
   await expect(page.locator('#add-phone')).toContainText('Android:');

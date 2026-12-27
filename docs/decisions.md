@@ -1,4 +1,4 @@
-# Decisions made while building the Linux and Android version
+# Decisions made while building
 
 Things the design left open or that testing showed. Each line says what was decided, why, and what it costs if it turns out wrong.
 
@@ -15,6 +15,17 @@ Things the design left open or that testing showed. Each line says what was deci
 - **The first connection to a computer is trusted.** A typed address is checked against the computer last used at that address.
 - **The app accepts connections from any network the computer is on,** including a VPN. The firewall rules in the README limit it to the home network.
 - **"One big" shows two phones per side row** above three phones.
+
+## iPhone and iPad
+
+- **UxPlay is the coming 1.74, not the released 1.73.7.** In 1.73.7 a device that never typed a code could get in, in three ways, and a device that typed the right code was refused. We proved both; 1.74 has neither problem, and `desktop/test/uxplay.test.ts` checks it. Cost: this version isn't officially released yet. Our patch only makes it report at once and end with the app.
+- **A name appears only once its link to the window is ready,** a moment after the app opens. An iPhone sends a full picture only at the start, so starting too early left the tile black.
+- **Every name asks for its own code once.** To an iPhone, "Chill Mirroring" and "Chill Mirroring 2" are different screens.
+- **The first free name is always the one waiting,** so one iPhone on its own always uses "Chill Mirroring" and types the code once.
+- **At most nine at once,** as many as the grid is made for.
+- **Pictures are at most 1600 by 1600 and 30 a second.** UxPlay's normal 1920 by 1080 would make an upright iPhone only about 500 wide. Cost: slightly less sharp than the iPad's own screen.
+- **A UxPlay copy ends when its iPhone stops, and a fresh one starts.** Slower by a moment than reusing it, but nothing is left over from the last phone.
+- **The computer's own UxPlay, if there is one, is left alone.** Ours has other names and ports, and ignores its settings file.
 
 ## How it is built
 
@@ -46,4 +57,4 @@ Things the design left open or that testing showed. Each line says what was deci
 
 ## Not tested yet
 
-How sound, rotation and reconnecting feel on a real phone (the picture and its delay were measured on an Infinix NOTE 40), video over Tailscale, and protected apps.
+A real iPhone or iPad (simulated ones only), how sound, rotation and reconnecting feel on a real phone (the picture and its delay were measured on an Infinix NOTE 40), video over Tailscale, and protected apps.

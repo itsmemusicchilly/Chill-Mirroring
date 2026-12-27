@@ -3,7 +3,7 @@
 # Needs: git cmake g++ pkg-config libssl-dev libplist-dev libavahi-compat-libdnssd-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 set -eu
 cd "$(dirname "$0")"
-commit=df67c212a433cf6dda3676dd40c097900d24e645 # v1.73.7
+commit=026f9ba0a59d41002958e32f594c50d4be12c687 # 1.74 before its release: 1.73.7 refuses every correct code
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git init -q "$work/src"

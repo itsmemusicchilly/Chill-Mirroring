@@ -75,6 +75,8 @@ let dragId: string | null = null;
 const phones = new Map<string, Phone>();
 const mutedPhones = new Set<string>();
 const requests = new Map<string, HTMLElement>();
+// One link per AirPlay copy, made when its offer arrives and kept for the phone that takes it.
+const slots = new Map<string, PhoneLink>();
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
@@ -206,7 +208,17 @@ function showVideo(p: Phone): void {
   if (p.video.paused) void p.video.play().catch(() => {});
 }
 
-function createPhone(id: string, name: string, audio: boolean): Phone {
+function slotLink(slotId: string): PhoneLink {
+  const found = slots.get(slotId);
+  if (found) return found;
+  const link = new PhoneLink(slotId, m => chill.send(slotId, m), () => {
+    for (const p of phones.values()) if (p.link === link) showVideo(p);
+  });
+  slots.set(slotId, link);
+  return link;
+}
+
+function createPhone(id: string, name: string, audio: boolean, slotId?: string): Phone {
   const tile = h('section', 'tile');
   tile.tabIndex = 0;
   tile.draggable = true;
@@ -245,7 +257,7 @@ function createPhone(id: string, name: string, audio: boolean): Phone {
 
   const p: Phone = {
     id, name, audio, muted: mutedPhones.has(id), home: 'grid', tile, slot, video, nameEl, slotName, sound, popOut, disconnect, bringBack,
-    link: new PhoneLink(id, m => chill.send(id, m), () => showVideo(p)),
+    link: slotId ? slotLink(slotId) : new PhoneLink(id, m => chill.send(id, m), () => showVideo(p)),
   };
   refresh(p);
 
@@ -335,6 +347,38 @@ function addRequest(connId: string, name: string): void {
   syncRequests();
 }
 
+// A code row counts towards the three shown, like a request; a new code for the slot replaces the old one.
+function showCode(slot: string, code: string): void {
+  if (dialog.open) dialog.close();
+  const key = `code:${slot}`;
+  let row = requests.get(key);
+  if (!row) {
+    row = h('div', 'request');
+    row.setAttribute('role', 'alert');
+    const cancel = textButton('Cancel', '', '');
+    cancel.addEventListener('click', () => { chill.disconnect(slot); dropRequest(key); });
+    row.append(h('span', 'text'), cancel);
+    moreEl.before(row);
+    requests.set(key, row);
+  }
+  const strong = h('strong', 'code');
+  strong.textContent = code;
+  row.querySelector('.text')!.replaceChildren('Type ', strong, ' on your iPhone or iPad');
+  row.querySelector('button')!.setAttribute('aria-label', `Cancel code ${code}`);
+  syncRequests();
+}
+
+// The name and the problem are shown in both setup places.
+function showAirplay(e: Extract<PageEvent, { kind: 'airplay' }>): void {
+  const problem = 'problem' in e;
+  for (const el of document.querySelectorAll<HTMLElement>('.iphone')) el.hidden = problem;
+  for (const el of document.querySelectorAll<HTMLElement>('.airplay-problem')) {
+    el.hidden = !problem;
+    if ('problem' in e) el.textContent = `iPhone mirroring couldn't start (${e.problem}). Android phones still work.`;
+  }
+  if ('name' in e) for (const el of document.querySelectorAll('.airplay-name')) el.textContent = e.name;
+}
+
 function handle(e: PageEvent): void {
   switch (e.kind) {
     case 'problem': {
@@ -352,16 +396,21 @@ function handle(e: PageEvent): void {
       break;
     case 'connected': {
       const known = phones.get(e.deviceId);
-      if (known) {
+      if (known && !e.slot) {
         clearTimeout(known.dropTimer);
         known.name = e.name;
         known.audio = e.audio;
         setReconnecting(known, false);
         refresh(known);
       } else {
-        phones.set(e.deviceId, createPhone(e.deviceId, e.name, e.audio));
+        // An iPhone back on another copy replaces its old tile; the order keeps its place.
+        if (known) removePhone(e.deviceId);
+        const p = createPhone(e.deviceId, e.name, e.audio, e.slot);
+        phones.set(e.deviceId, p);
         order = placePhone(order, e.deviceId);
         placeTile(e.deviceId);
+        // The offer may have come before the phone did.
+        if (p.link.stream.getTracks().length > 0) showVideo(p);
         save();
       }
       render();
@@ -369,6 +418,23 @@ function handle(e: PageEvent): void {
     }
     case 'signal':
       phones.get(e.deviceId)?.link.handle(e.message).catch(err => console.error(err));
+      break;
+    case 'airplay':
+      showAirplay(e);
+      break;
+    case 'slot-signal':
+      slotLink(e.slot).handle(e.message).catch(err => console.error(err));
+      break;
+    case 'slot-gone':
+      slots.get(e.slot)?.close();
+      slots.delete(e.slot);
+      dropRequest(`code:${e.slot}`);
+      break;
+    case 'code':
+      showCode(e.slot, e.code);
+      break;
+    case 'code-gone':
+      dropRequest(`code:${e.slot}`);
       break;
     case 'dropped': {
       const p = phones.get(e.deviceId);

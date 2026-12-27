@@ -11,8 +11,10 @@ import type { PhoneServer, ServerEvent } from './server.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import type { Settings } from './settings.ts';
 import { isTrusted, issueToken } from './trust.ts';
+import { startAirplay } from './airplay.ts';
+import type { Airplay, AirplayEvent } from './airplay.ts';
 
-type Event = ServerEvent | { kind: 'problem'; text: string };
+type Event = ServerEvent | AirplayEvent | { kind: 'problem'; text: string };
 const pagePath = join(__dirname, 'index.html');
 const pageUrl = pathToFileURL(pagePath).href;
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -30,6 +32,8 @@ const secureWebPreferences = {
 let window: BrowserWindow | undefined;
 const popouts = new Set<BrowserWindow>();
 let server: PhoneServer | undefined;
+let airplay: Airplay | undefined;
+let closing = false;
 let stopAnnouncement: (() => void) | undefined;
 let ready = false;
 const pending: Event[] = [];
@@ -133,12 +137,15 @@ async function start() {
     if (validSender(event) && id(connId)) server?.decline(connId);
   });
   ipcMain.on('chill:disconnect', (event, deviceId: unknown) => {
-    if (validSender(event) && id(deviceId)) server?.disconnect(deviceId);
+    if (validSender(event) && id(deviceId) && !airplay?.disconnect(deviceId)) server?.disconnect(deviceId);
   });
   ipcMain.on('chill:send', (event, deviceId: unknown, value: unknown) => {
     if (!validSender(event) || !id(deviceId)) return;
     const message = signal(value);
-    if (message) server?.send(deviceId, message);
+    if (message) {
+      server?.send(deviceId, message);
+      airplay?.send(deviceId, message);
+    }
   });
   ipcMain.handle('chill:getState', event => {
     if (!validSender(event)) throw new Error('Invalid IPC sender');
@@ -152,7 +159,10 @@ async function start() {
     persist({ ...settings, layout, view, order: [...new Set(order)] });
   });
   ipcMain.on('chill:forgetAll', event => {
-    if (validSender(event)) persist({ ...settings, trusted: {} });
+    if (validSender(event)) {
+      persist({ ...settings, trusted: {} });
+      void airplay?.forget().catch(error => problem(String(error)));
+    }
   });
 
   const port = Number(process.env.CHILL_PORT ?? PORT);
@@ -174,6 +184,11 @@ async function start() {
       ? `Port ${port} is already in use. Close the other app using it and restart.`
       : String(error));
   }
+  airplay = startAirplay({
+    program: process.env.CHILL_UXPLAY ?? (app.isPackaged
+      ? join(process.resourcesPath, 'uxplay', 'uxplay') : join(__dirname, '..', 'uxplay', 'out', 'uxplay')),
+    dir, computerId: settings.computerId, port: Number(process.env.CHILL_AIRPLAY_PORT ?? 47110), onEvent: publish,
+  });
   if (!window.isDestroyed()) await window.loadFile(pagePath);
 }
 
@@ -184,11 +199,17 @@ else {
   app.on('before-quit', event => {
     stopAnnouncement?.();
     stopAnnouncement = undefined;
-    if (!server) return;
+    if (closing) { event.preventDefault(); return; }
+    if (!server && !airplay) return;
     event.preventDefault();
-    const closing = server;
-    server = undefined;
-    void closing.close().catch(console.error).finally(() => app.quit());
+    closing = true;
+    void Promise.allSettled([server?.close(), airplay?.close()]).then(results => {
+      for (const result of results) if (result.status === 'rejected') console.error(result.reason);
+      server = undefined;
+      airplay = undefined;
+      closing = false;
+      app.quit();
+    });
   });
   void app.whenReady().then(start).catch(error => { console.error(error); app.quit(); });
 }

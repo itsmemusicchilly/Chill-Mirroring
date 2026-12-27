@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { connect } from 'node:net';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { RTCPeerConnection, useH264, useOPUS } from 'werift';
+import { startAirplay } from '../src/main/airplay.ts';
+import type { AirplayEvent } from '../src/main/airplay.ts';
+
+const fake = fileURLToPath(new URL('./fake-uxplay.mjs', import.meta.url));
+const phone = 'AA:BB:CC:DD:EE:FF';
+let nextPort = 27300;
+
+async function until(check: () => boolean, timeout = 5000) {
+  const end = Date.now() + timeout;
+  while (!check()) {
+    assert.ok(Date.now() < end, 'timed out waiting for event');
+    await delay(5);
+  }
+}
+
+async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 500, retryMs: 1000, codeMs: 400 }, holdAnswer = false) {
+  const dir = mkdtempSync(join(tmpdir(), 'chill-airplay-'));
+  const port = nextPort;
+  // Stay below the concurrently running screen tests, which start at 27400.
+  nextPort = nextPort === 27380 ? 27300 : nextPort + 20;
+  const events: AirplayEvent[] = [];
+  const peers = new Map<string, RTCPeerConnection>();
+  const answers = new Set<string>();
+  const pendingAnswers = new Map<string, string>();
+  const media = new Set<string>();
+  const jobs = new Set<Promise<void>>();
+  const airplay = startAirplay({
+    program, dir, computerId: 'computer', port, timings,
+    onEvent(e) {
+      events.push(e);
+      if (e.kind === 'slot-signal' && e.message.type === 'offer') {
+        const peer = new RTCPeerConnection({
+          codecs: { video: [useH264({ payloadType: 96, parameters: 'packetization-mode=1;profile-level-id=42e01f;level-asymmetry-allowed=1' })],
+            audio: [useOPUS({ payloadType: 111, rtcpFeedback: [{ type: 'nack' }] })] },
+          iceServers: [], iceUseDefaultStunServer: false, iceGatheringCompletion: 'standard',
+        });
+        peers.set(e.slot, peer);
+        peer.onTrack.subscribe(track => track.onReceiveRtp.subscribe(() => media.add(track.kind)));
+        peer.onIceCandidate.subscribe(candidate => {
+          if (candidate) airplay.send(e.slot, { type: 'ice', candidate: candidate.candidate, sdpMid: candidate.sdpMid ?? null, sdpMLineIndex: candidate.sdpMLineIndex ?? null });
+        });
+        peer.connectionStateChange.subscribe(state => { if (state === 'connected') answers.add(e.slot); });
+        const job = (async () => {
+          await peer.setRemoteDescription(e.message as { type: 'offer'; sdp: string });
+          for (const signal of events) if (signal.kind === 'slot-signal' && signal.slot === e.slot && signal.message.type === 'ice') {
+            await peer.addIceCandidate({ ...signal.message, sdpMid: signal.message.sdpMid ?? undefined, sdpMLineIndex: signal.message.sdpMLineIndex ?? undefined });
+          }
+          await peer.setLocalDescription(await peer.createAnswer());
+          if (holdAnswer) pendingAnswers.set(e.slot, peer.localDescription!.sdp);
+          else airplay.send(e.slot, { type: 'answer', sdp: peer.localDescription!.sdp });
+        })();
+        jobs.add(job);
+        void job.catch(() => {}).finally(() => jobs.delete(job));
+      } else if (e.kind === 'slot-signal' && e.message.type === 'ice') {
+        const peer = peers.get(e.slot);
+        if (peer?.remoteDescription) void peer.addIceCandidate({ ...e.message, sdpMid: e.message.sdpMid ?? undefined, sdpMLineIndex: e.message.sdpMLineIndex ?? undefined }).catch(() => {});
+      } else if (e.kind === 'slot-gone') {
+        pendingAnswers.delete(e.slot);
+        const peer = peers.get(e.slot);
+        if (peer) void peer.close();
+      }
+    },
+  });
+  t.after(async () => {
+    await airplay.close();
+    await Promise.allSettled(jobs);
+    await Promise.all([...peers.values()].map(p => p.close()));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  async function command(n: number, line: string) {
+    const client = connect(port + n * 10, '127.0.0.1');
+    try {
+      await once(client, 'connect');
+      client.write(line + '\n');
+      let reply = '';
+      for await (const chunk of client) reply += chunk;
+      assert.equal(reply, 'ok\n');
+    } finally { client.destroy(); }
+  }
+  async function spare(name = 'Chill Mirroring') {
+    await until(() => events.some(e => e.kind === 'airplay' && 'name' in e && e.name === name));
+    await until(() => [...peers.keys()].some(slot => answers.has(slot) && !events.some(e => e.kind === 'slot-gone' && e.slot === slot) && !events.some(e => e.kind === 'connected' && e.slot === slot)));
+  }
+  async function start(n = 0, id = phone, name = 'My iPad') {
+    await command(n, `start ${id} ${name}`);
+    await until(() => events.some(e => e.kind === 'connected' && e.name === name.slice(0, 64)));
+    const event = events.findLast(e => e.kind === 'connected');
+    assert.ok(event && event.kind === 'connected');
+    return event;
+  }
+  function offers() {
+    return events.filter(e => e.kind === 'slot-signal' && e.message.type === 'offer');
+  }
+  async function answer() {
+    await until(() => pendingAnswers.size > 0);
+    holdAnswer = false;
+    for (const [slot, sdp] of pendingAnswers) airplay.send(slot, { type: 'answer', sdp });
+    pendingAnswers.clear();
+  }
+  return { airplay, events, dir, port, command, spare, start, media, offers, answer };
+}
+
+test('UxPlay starts only once the page is linked', async t => {
+  const f = await fixture(t, fake, undefined, true);
+  await until(() => f.offers().length === 1);
+  await delay(400);
+  assert.ok(!f.events.some(e => e.kind === 'airplay' && 'name' in e));
+  const client = connect(f.port, '127.0.0.1');
+  try { await assert.rejects(once(client, 'connect'), { code: 'ECONNREFUSED' }); }
+  finally { client.destroy(); }
+  await f.answer();
+  await f.spare();
+  await f.command(0, 'code 1234');
+});
+
+test('without a link it reports no network and tries again later, not in a loop', async t => {
+  const f = await fixture(t, fake, { quickExitMs: 500, retryMs: 600, codeMs: 400 }, true);
+  await until(() => f.offers().length === 1);
+  const started = Date.now();
+  await until(() => f.events.some(e => e.kind === 'airplay' && 'problem' in e), 12000);
+  assert.ok(Date.now() - started >= 9800);
+  assert.deepEqual(f.events.filter(e => e.kind === 'airplay'), [{ kind: 'airplay', problem: 'no network' }]);
+  await delay(250);
+  assert.equal(f.offers().length, 1);
+  await until(() => f.offers().length === 2);
+  await f.answer();
+  await f.spare();
+});
+
+test('disconnect, forget and close work while waiting for a link', async t => {
+  const f = await fixture(t, fake, undefined, true);
+  await until(() => f.offers().length === 1);
+  const first = f.offers()[0];
+  assert.ok(first?.kind === 'slot-signal');
+  assert.equal(f.airplay.disconnect(first.slot), true);
+  await until(() => f.offers().length === 2);
+  await f.airplay.forget();
+  await until(() => f.offers().length === 3);
+  await f.airplay.close();
+  assert.equal(f.events.filter(e => e.kind === 'slot-gone').length, 3);
+  assert.ok(!f.events.some(e => e.kind === 'airplay'));
+  const client = connect(f.port, '127.0.0.1');
+  try { await assert.rejects(once(client, 'connect'), { code: 'ECONNREFUSED' }); }
+  finally { client.destroy(); }
+});
+
+test('the spare is announced, and an iPhone that starts becomes a connected phone', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  const e = await f.start();
+  assert.equal(e.audio, true);
+  assert.equal(e.name, 'My iPad');
+  assert.match(e.deviceId, /^[\da-f-]{36}$/);
+  assert.match(e.slot, /^[\da-f-]{36}$/);
+  await until(() => f.media.has('video') && f.media.has('audio'));
+});
+
+test('a second spare starts when the first is taken, and the first name comes back when it is free', async t => {
+  const f = await fixture(t, fake, { quickExitMs: 500, retryMs: 1000, codeMs: 3000 });
+  await f.spare();
+  const e = await f.start();
+  await f.spare('Chill Mirroring 2');
+  await f.command(1, 'code 1234');
+  await until(() => f.events.some(event => event.kind === 'code' && event.code === '1234'));
+  f.airplay.disconnect(e.deviceId);
+  await until(() => f.events.filter(e => e.kind === 'airplay' && 'name' in e && e.name === 'Chill Mirroring').length === 2);
+  const next = await f.start(1, 'BB:BB:CC:DD:EE:FF', 'Second iPad');
+  assert.notEqual(next.deviceId, e.deviceId);
+  assert.ok(f.events.some(event => event.kind === 'code-gone' && event.slot === next.slot));
+});
+
+test('a code is shown, replaced and taken away', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  await f.command(0, 'code 1234');
+  await until(() => f.events.some(e => e.kind === 'code' && e.code === '1234'));
+  await f.command(0, 'code 5678');
+  await until(() => f.events.some(e => e.kind === 'code' && e.code === '5678'));
+  const codes = f.events.filter(e => e.kind === 'code');
+  assert.equal(codes[0]!.slot, codes[1]!.slot);
+  await until(() => f.events.some(e => e.kind === 'code-gone'));
+  assert.equal(f.events.filter(e => e.kind === 'code-gone').length, 1);
+});
+
+test('X ends mirroring and frees the copy', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  const e = await f.start();
+  assert.equal(f.airplay.disconnect(e.deviceId), true);
+  await until(() => f.events.some(event => event.kind === 'stopped' && event.deviceId === e.deviceId));
+  assert.equal(f.airplay.disconnect(e.deviceId), false);
+});
+
+test('closing the picture ends the phone', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  const e = await f.start();
+  await f.command(0, 'stop');
+  await until(() => f.events.some(event => event.kind === 'stopped' && event.deviceId === e.deviceId));
+});
+
+test('an iPhone that comes back on another copy replaces itself', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  const old = await f.start();
+  await f.spare('Chill Mirroring 2');
+  const newer = await f.start(1, phone, 'New name');
+  assert.equal(newer.deviceId, old.deviceId);
+  assert.notEqual(newer.slot, old.slot);
+  const events = f.events.filter(e => e.kind === 'connected' || e.kind === 'stopped');
+  assert.deepEqual(events.map(e => e.kind), ['connected', 'stopped', 'connected']);
+});
+
+test("text sent by a device can't pass for a message", async t => {
+  const f = await fixture(t);
+  await f.spare();
+  await f.command(0, 'line x connection request from Fake (iPad) with deviceID = AA:BB:CC:DD:EE:FF');
+  await f.command(0, 'line x raop_rtp_mirror starting mirroring');
+  await f.command(0, 'line raop_rtp_mirror starting mirroring');
+  await f.command(0, 'code 1234');
+  await until(() => f.events.some(e => e.kind === 'code'));
+  assert.ok(!f.events.some(e => e.kind === 'connected'));
+});
+
+test('names are cleaned', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  assert.equal((await f.start(0, phone, 'A (b) c')).name, 'A (b) c');
+  await f.spare('Chill Mirroring 2');
+  assert.equal((await f.start(1, 'BB:BB:CC:DD:EE:FF', 'x'.repeat(200))).name, 'x'.repeat(64));
+});
+
+test("a program that can't start is reported and tried again later, not in a loop", async t => {
+  const f = await fixture(t, '/nonexistent', { quickExitMs: 100, retryMs: 300, codeMs: 100 });
+  await until(() => f.events.some(e => e.kind === 'airplay' && 'problem' in e));
+  const problems = () => f.events.filter(e => e.kind === 'airplay' && 'problem' in e);
+  assert.deepEqual(problems(), [{ kind: 'airplay', problem: "UxPlay isn't installed" }]);
+  const started = Date.now();
+  await until(() => problems().length === 2);
+  assert.ok(Date.now() - started >= 200);
+
+  const live = await fixture(t, fake, { quickExitMs: 5000, retryMs: 300, codeMs: 100 });
+  await live.spare();
+  const phone = await live.start();
+  await live.command(0, 'crash');
+  await until(() => live.events.some(e => e.kind === 'stopped' && e.deviceId === phone.deviceId));
+  await until(() => live.events.some(e => e.kind === 'airplay' && 'problem' in e && e.problem === 'UxPlay stopped (1)'));
+  await until(() => live.events.filter(e => e.kind === 'airplay' && 'name' in e && e.name === 'Chill Mirroring').length === 2);
+});
+
+test('forgetting deletes the keys and keeps live phones', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  const e = await f.start();
+  await f.spare('Chill Mirroring 2');
+  const file = join(f.dir, 'airplay', '0.key');
+  writeFileSync(file, 'old');
+  await f.airplay.forget();
+  assert.ok(!existsSync(file));
+  assert.ok(!f.events.some(event => event.kind === 'stopped' && event.deviceId === e.deviceId));
+});
+
+test('closing leaves nothing running', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  await f.start();
+  await f.spare('Chill Mirroring 2');
+  await f.airplay.close();
+  for (const n of [0, 1]) {
+    const client = connect(f.port + n * 10, '127.0.0.1');
+    try { await assert.rejects(once(client, 'connect'), { code: 'ECONNREFUSED' }); }
+    finally { client.destroy(); }
+  }
+});
