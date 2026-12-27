@@ -1,4 +1,6 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { createSocket } from 'node:dgram';
+import type { Socket as Udp } from 'node:dgram';
 import { connect, createServer } from 'node:net';
 import type { Socket } from 'node:net';
 import { RtpHeader, RtpPacket } from 'werift';
@@ -15,12 +17,19 @@ export type Mirroring360 = {
   decline(connId: string): void;
   send(slot: string, m: ComputerMessage): void;
   disconnect(id: string): boolean;
+  // Where the phones' sound goes, when the three UDP ports from there were free.
+  soundPort: number | undefined;
+  sound(address: string, timingPort: number): void;
   close(): Promise<void>;
 };
 
+export type SoundEvent = { kind: 'sound'; slot: string; data: Uint8Array };
+
+type Sound = { timingPort: number; last?: number; seen: boolean; tick: ReturnType<typeof setInterval>; wait: ReturnType<typeof setTimeout> };
+
 type Phone = {
   socket: Socket;
-  connId: string; deviceId: string; name: string; slot: string;
+  connId: string; deviceId: string; name: string; slot: string; address: string; audio: boolean;
   state: 'head' | 'waiting' | 'accepted' | 'live' | 'ended';
   stage: 'get' | 'wait' | 'post' | 'body' | 'packet' | 'payload';
   // Received bytes stay in pieces until a whole part is there, so big pictures are joined once.
@@ -67,6 +76,23 @@ export function packetize(nals: Buffer[], sets: Buffer[], timestamp: number, str
     return new RtpPacket(header, payload).serialize();
   });
 }
+
+function bindUdp(port: number) {
+  return new Promise<Udp>((resolve, reject) => {
+    const socket = createSocket('udp4');
+    socket.once('error', error => {
+      try { socket.close(); } catch { /* never opened */ }
+      reject(error);
+    });
+    socket.bind(port, () => {
+      socket.removeAllListeners('error');
+      socket.on('error', () => {});
+      resolve(socket);
+    });
+  });
+}
+
+const plain = (address: string) => address.replace(/^::ffff:/, '');
 
 function configuration(b: Buffer) {
   let at = 6;
@@ -124,17 +150,40 @@ function readHead(p: Phone) {
 
 export async function startMirroring360(o: {
   port: number;
-  onEvent(e: ServerEvent | AirplayEvent): void;
-  timings?: { firstMs?: number; streamMs?: number; waitMs?: number; holdMs?: number; idleMs?: number };
+  soundPort?: number;
+  onEvent(e: ServerEvent | AirplayEvent | SoundEvent): void;
+  timings?: { firstMs?: number; streamMs?: number; waitMs?: number; holdMs?: number; idleMs?: number; timingMs?: number };
 }): Promise<Mirroring360> {
   const firstMs = o.timings?.firstMs ?? 5000;
   const streamMs = o.timings?.streamMs ?? 10000;
   const waitMs = o.timings?.waitMs ?? 120000;
   const holdMs = o.timings?.holdMs ?? 5000;
   const idleMs = o.timings?.idleMs ?? 10000;
+  const timingMs = o.timings?.timingMs ?? 2000;
   const phones = new Set<Phone>();
+  const sounds = new Map<string, Sound>();
   const closes = new Set<Promise<void>>();
   let closing: Promise<void> | undefined;
+
+  let udp: Udp[] = [];
+  if (o.soundPort !== undefined) {
+    const base = o.soundPort;
+    const opened = await Promise.allSettled([0, 1, 2].map(n => bindUdp(base + n)));
+    udp = opened.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+    if (udp.length < 3) {
+      console.error('Mirroring360 sound is off: its ports are in use');
+      for (const socket of udp) socket.close();
+      udp = [];
+    }
+  }
+
+  function drop(address: string) {
+    const sound = sounds.get(address);
+    if (!sound) return;
+    clearInterval(sound.tick);
+    clearTimeout(sound.wait);
+    sounds.delete(address);
+  }
 
   function end(p: Phone, silent = false) {
     if (p.state === 'ended') return;
@@ -143,6 +192,7 @@ export async function startMirroring360(o: {
     clearTimeout(p.timer);
     clearInterval(p.hold);
     phones.delete(p);
+    if (sounds.get(p.address)?.seen && ![...phones].some(other => other.address === p.address)) drop(p.address);
     p.socket.destroy();
     p.picture?.destroy();
     if (was === 'waiting' && !silent) o.onEvent({ kind: 'request-gone', connId: p.connId });
@@ -164,6 +214,8 @@ export async function startMirroring360(o: {
     p.name = cleanName(head.headers.get('x-apple-client-name') ?? '') || 'Phone';
     for (const old of phones) if (old !== p && old.state === 'waiting' && old.deviceId === p.deviceId) end(old);
     if ([...phones].filter(other => other.state === 'waiting').length >= 3) throw new Error('too many waiting');
+    const sound = sounds.get(p.address);
+    if (sound) sound.seen = true;
     p.state = 'waiting';
     p.stage = 'wait';
     clearTimeout(p.timer);
@@ -245,8 +297,9 @@ export async function startMirroring360(o: {
     picture.once('connect', () => {
       if (p.state !== 'accepted') return;
       p.state = 'live';
+      p.audio = sounds.has(p.address);
       // The only full picture comes right after the answer, so the page must know the phone by then.
-      o.onEvent({ kind: 'connected', deviceId: p.deviceId, name: p.name, audio: false, slot: p.slot });
+      o.onEvent({ kind: 'connected', deviceId: p.deviceId, name: p.name, audio: p.audio, slot: p.slot });
       p.stage = 'post';
       p.timer = setTimeout(() => end(p), streamMs);
       clearInterval(p.hold);
@@ -257,7 +310,7 @@ export async function startMirroring360(o: {
 
   const server = createServer(socket => {
     const p: Phone = {
-      socket, connId: randomUUID(), deviceId: '', name: '', slot: '', state: 'head', stage: 'get',
+      socket, connId: randomUUID(), deviceId: '', name: '', slot: '', address: plain(socket.remoteAddress ?? ''), audio: false, state: 'head', stage: 'get',
       chunks: [], size: 0, need: 0, type: 0, messages: [],
       rtp: { ssrc: randomBytes(4).readUInt32BE(0), sequence: randomInt(65536) }, origin: randomBytes(4).readUInt32BE(0), time: 0,
     };
@@ -275,6 +328,18 @@ export async function startMirroring360(o: {
     });
   });
   server.maxConnections = 20;
+  const [rtp, , timing] = udp;
+  rtp?.on('message', (b, from) => {
+    const address = plain(from.address);
+    const sound = sounds.get(address);
+    const p = [...phones].find(phone => phone.address === address && phone.state === 'live');
+    if (!sound || !p || b.length < 13 || b.length > 2048 || b[0]! >> 6 !== 2 || (b[1]! & 127) !== 96) return;
+    const sequence = b.readUInt16BE(2);
+    const ahead = (sequence - (sound.last ?? sequence - 1)) & 65535;
+    if (ahead === 0 || ahead > 32767) return;
+    sound.last = sequence;
+    o.onEvent({ kind: 'sound', slot: p.slot, data: new Uint8Array(b.subarray(12)) });
+  });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(o.port, () => {
@@ -285,6 +350,33 @@ export async function startMirroring360(o: {
   });
 
   return {
+    soundPort: udp.length ? o.soundPort : undefined,
+    sound(address, timingPort) {
+      if (!timing || closing) return;
+      address = plain(address);
+      drop(address);
+      const ask = () => {
+        const b = Buffer.alloc(32);
+        b.writeUInt32BE(0x80d20007, 0);
+        const now = Date.now();
+        b.writeUInt32BE(Math.floor(now / 1000) + 2208988800, 24);
+        b.writeUInt32BE(Math.floor(now % 1000 * 4294967.296), 28);
+        timing.send(b, timingPort, address, () => {});
+      };
+      const sound: Sound = {
+        timingPort, seen: [...phones].some(p => p.address === address),
+        tick: setInterval(ask, timingMs),
+        // Without a phone the sound has no owner once the time for Accept is over.
+        wait: setTimeout(() => { if (!sound.seen) drop(address); }, waitMs),
+      };
+      sounds.set(address, sound);
+      ask();
+      for (const p of phones) {
+        if (p.address !== address || p.state !== 'live' || p.audio) continue;
+        p.audio = true;
+        o.onEvent({ kind: 'connected', deviceId: p.deviceId, name: p.name, audio: true });
+      }
+    },
     accept(connId) {
       const p = [...phones].find(phone => phone.connId === connId && phone.state === 'waiting');
       if (!p) return;
@@ -326,7 +418,12 @@ export async function startMirroring360(o: {
     close() {
       closing ??= (async () => {
         for (const p of [...phones]) end(p);
-        await Promise.all([new Promise<void>(resolve => server.close(() => resolve())), ...closes]);
+        for (const address of [...sounds.keys()]) drop(address);
+        await Promise.all([
+          new Promise<void>(resolve => server.close(() => resolve())),
+          ...udp.map(socket => new Promise<void>(resolve => socket.close(() => resolve()))),
+          ...closes,
+        ]);
       })();
       return closing;
     },

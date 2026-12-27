@@ -288,3 +288,102 @@ test('SIGKILL of the parent ends UxPlay', { skip: skip || (process.platform !== 
   for (let n = 0; n < 50 && alive(pid); n++) await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(alive(pid), false);
 });
+
+async function rtsp(port: number) {
+  const socket = connect(port, '127.0.0.1');
+  let got = '', over = false, n = 0;
+  socket.setEncoding('utf8').on('data', (text: string) => { got += text; });
+  socket.on('close', () => { over = true; });
+  socket.on('error', () => {});
+  return {
+    close: () => socket.destroy(),
+    get over() { return over; },
+    async ask(method: string, headers: string[] = [], body = '') {
+      got = '';
+      const agent = 'User-Agent: Mirroring360/1.1.9.2';
+      socket.write(`${method} rtsp://127.0.0.1/1 RTSP/1.0\r\nCSeq: ${++n}\r\n${agent}\r\n${headers.join('\r\n')}${headers.length ? '\r\n' : ''}Content-Length: ${body.length}\r\n\r\n${body}`);
+      for (const until = Date.now() + 2000; Date.now() < until && !over; await new Promise(done => setTimeout(done, 10))) {
+        if (got.includes('\r\n\r\n')) break;
+      }
+      const head = got.split('\r\n\r\n')[0]!;
+      return { code: Number(head.split(' ')[1] ?? 0), head };
+    },
+  };
+}
+
+const sdp = (extra = '') => `v=0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 mpeg4-generic/44100/2\r\na=fmtp:96 mode=AAC-eld; constantDuration=480\r\n${extra}`;
+const transport = 'Transport: RTP/AVP/UDP;unicast;mode=screen;interleaved=0-1;timing_port=6001;control_port=6002;redundant=2';
+
+async function sound(t: TestContext, port: number, variable: boolean) {
+  const dir = mkdtempSync(join(tmpdir(), 'chill-sound-'));
+  const child = spawn(program, ['-n', 'Chill Sound', '-nh', '-p', String(port), '-m', '02:11:22:33:44:68', '-key', join(dir, 'key'), '-vs', '0', '-as', '0'],
+    { env: { ...process.env, UXPLAYRC: '/dev/null', ...(variable ? { CHILL_SOUND_PORT: String(port + 100) } : {}) } });
+  let output = '';
+  child.stdout.setEncoding('utf8').on('data', text => { output += text; });
+  t.after(async () => {
+    if (child.exitCode === null) await new Promise(done => { child.once('exit', done); child.kill(); });
+    rmSync(dir, { recursive: true, force: true });
+  });
+  for (let n = 0; n < 50 && !output.includes('Initialized server socket'); n++) await new Promise(done => setTimeout(done, 100));
+  assert.match(output, /Initialized server socket/);
+  return { output: () => output, line: () => rtsp(port + 1) };
+}
+
+test('UxPlay answers the sound handshake of Mirroring360 and reports the phone', { skip }, async t => {
+  const u = await sound(t, 27320, true);
+  const a = await u.line();
+  const announce = await a.ask('ANNOUNCE', ['Content-Type: application/sdp'], sdp());
+  assert.equal(announce.code, 200);
+  assert.match(announce.head, /CSeq: 1/);
+  const setup = await a.ask('SETUP', [transport]);
+  assert.equal(setup.code, 200);
+  assert.match(setup.head, /Session: 1/);
+  assert.match(setup.head, /Audio-Jack-Status: connected; type=analog/);
+  assert.match(setup.head, /Transport: RTP\/AVP\/UDP;unicast;mode=record;server_port=27420;control_port=27421;timing_port=27422/);
+  for (let n = 0; n < 50 && !/^chill sound 127\.0\.0\.1 6001$/m.test(u.output()); n++) await new Promise(done => setTimeout(done, 20));
+  assert.match(u.output(), /^chill sound 127\.0\.0\.1 6001$/m);
+  const record = await a.ask('RECORD');
+  assert.equal(record.code, 200);
+  assert.match(record.head, /Session: 1/);
+  assert.match(record.head, /Audio-Latency: 11025/);
+  assert.equal((await a.ask('SET_PARAMETER', ['Content-Type: text/parameters'], 'volume: -5.0\r\n')).code, 200);
+  a.close();
+});
+
+test('UxPlay refuses sound with a key line, and the whole connection after it', { skip }, async t => {
+  const u = await sound(t, 27330, true);
+  for (const body of [sdp('a=rsaaeskey:AAAA\r\n'), sdp('a=fpaeskey:AAAA\r\n'), sdp('a=aeskey:AAAA\r\n'), sdp().replace('AAC-eld', 'AAC')]) {
+    const a = await u.line();
+    assert.equal((await a.ask('ANNOUNCE', ['Content-Type: application/sdp'], body)).code, 501);
+    assert.equal((await a.ask('SETUP', [transport])).code, 501);
+    assert.equal((await a.ask('RECORD')).code, 501);
+    a.close();
+  }
+  assert.doesNotMatch(u.output(), /chill sound/);
+  const b = await u.line();
+  assert.equal((await b.ask('SETUP', [transport])).code, 501, 'setup without announce');
+  b.close();
+});
+
+test('without CHILL_SOUND_PORT UxPlay still refuses Mirroring360 sound', { skip }, async t => {
+  const u = await sound(t, 27340, false);
+  const a = await u.line();
+  assert.equal((await a.ask('ANNOUNCE', ['Content-Type: application/sdp'], sdp())).code, 501);
+  a.close();
+  assert.doesNotMatch(u.output(), /chill sound/);
+});
+
+test('a sound connection leaves other connections alone and closing it leaves UxPlay answering', { skip }, async t => {
+  const u = await sound(t, 27350, true);
+  const a = await u.line();
+  assert.equal((await a.ask('ANNOUNCE', ['Content-Type: application/sdp'], sdp())).code, 200);
+  const b = await dial(27351);
+  assert.notEqual((await b.ask('POST', '/pair-pin-start')).code, 0);
+  b.close();
+  assert.equal(a.over, false);
+  assert.equal((await a.ask('SETUP', [transport])).code, 200);
+  a.close();
+  const c = await dial(27351);
+  assert.notEqual((await c.ask('POST', '/pair-pin-start')).code, 0);
+  c.close();
+});

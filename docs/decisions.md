@@ -37,7 +37,8 @@ Things the design left open or that testing showed. Each line says what was deci
 - **Phones with the Mirroring360 Sender app can connect too,** because the user asked for it. It finds the computer by the same "Chill Mirroring" name, then sends its picture the way old Apple TVs received it, always to port 7100. We worked this out from what two real phones send (Infinix NOTE 40 and Samsung SM-S928B, version 1.1.9.2).
 - **It asks on the computer every time.** The app gives nothing that proves which phone it is, so remembering one would let anyone pretend to be it.
 - **The answer is sent a line at a time until someone clicks Accept.** Mirroring360 gives up after 15 seconds of silence; this way it waits, and no picture is sent before Accept. Tested for 40 seconds on both phones; we allow two minutes.
-- **No sound.** Mirroring360 tries an old sound method that UxPlay doesn't support.
+- **Its sound takes a separate path.** Mirroring360 sends sound the way old AirPlay speakers got it, which UxPlay doesn't support. Our copy of UxPlay now only answers that request and points the phone to our app, which receives the sound (UDP ports 47113 to 47115) and plays it. Checked with a recording from the Samsung: nothing lost, no gaps.
+- **Sound is matched to a phone by its Wi-Fi address,** because the sound carries no name. It is only played after Accept. Encrypted sound is refused, since no phone we tried sends it.
 - **Port 7100 can't be changed.** A separate UxPlay started with `-p` uses it too, so only one of them can receive.
 
 ## How it is built

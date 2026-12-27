@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { startFakeMirroring360 } from '../fake-mirroring360.ts';
 import type { FakeMirroring360 } from '../fake-mirroring360.ts';
 import { add, expect, playing, request, test, tiles } from './rig.ts';
@@ -9,13 +11,18 @@ const phoneTile = (page: Page, name: string) => page.locator(`#grid .tile[aria-l
 const started: FakeMirroring360[] = [];
 let count = 0;
 
+// Every frame has its length in front, 2 bytes.
+const eld = readFileSync(fileURLToPath(new URL('../media/sound.eld', import.meta.url)));
+const frames: Buffer[] = [];
+for (let at = 0; at < eld.length; at += 2 + frames.at(-1)!.length) frames.push(eld.subarray(at + 2, at + 2 + eld.readUInt16BE(at)));
+
 test.afterEach(() => {
   for (const phone of started.splice(0)) phone.stop();
 });
 
-async function phone(rig: Fixture, name: string) {
+async function phone(rig: Fixture, name: string, sound?: { port: number; frames: Buffer[] }) {
   const fake = await startFakeMirroring360({
-    port: rig.mirroring360Port, name, deviceId: `0xBC:ED:D8:40:B2:${(count++ % 256).toString(16).padStart(2, '0').toUpperCase()}`,
+    port: rig.mirroring360Port, name, deviceId: `0xBC:ED:D8:40:B2:${(count++ % 256).toString(16).padStart(2, '0').toUpperCase()}`, sound,
   });
   started.push(fake);
   return fake;
@@ -72,4 +79,50 @@ test('it plays next to an Android phone and an iPhone', async ({ rig }) => {
   await expect(phoneTile(page, 'Infinix')).toBeVisible();
   await expect(tiles(page)).toHaveCount(3);
   await playing(page);
+});
+
+test('a phone with sound plays it, can be muted, and plays on in its own window', async ({ rig }) => {
+  const page = await rig.launch();
+  await page.evaluate(() => {
+    const seen = window as unknown as { starts: number; peak: number };
+    seen.starts = 0;
+    seen.peak = 0;
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, when?: number) {
+      seen.starts++;
+      for (let c = 0; this.buffer && c < this.buffer.numberOfChannels; c++) {
+        for (const value of this.buffer.getChannelData(c)) seen.peak = Math.max(seen.peak, Math.abs(value));
+      }
+      start.call(this, when);
+    };
+  });
+  const heard = () => page.evaluate(() => {
+    const { starts, peak } = window as unknown as { starts: number; peak: number };
+    return { starts, peak };
+  });
+  await phone(rig, 'Infinix', { port: rig.soundPort, frames });
+  await rig.iphone(0, 'line chill sound 127.0.0.1 6001');
+  expect((await heard()).starts).toBe(0);
+  await request(page, 'Infinix').click();
+  const mine = phoneTile(page, 'Infinix');
+  await expect(mine).toBeVisible();
+  await mine.hover();
+  const mute = mine.getByRole('button', { name: 'Mute Infinix' });
+  await expect(mute).toBeEnabled();
+  await expect.poll(async () => (await heard()).starts).toBeGreaterThan(5);
+  expect((await heard()).peak).toBeGreaterThan(0.05);
+
+  await mute.click();
+  await page.waitForTimeout(500);
+  const muted = (await heard()).starts;
+  await page.waitForTimeout(500);
+  expect((await heard()).starts).toBe(muted);
+  await mine.getByRole('button', { name: 'Unmute Infinix' }).click();
+  await expect.poll(async () => (await heard()).starts).toBeGreaterThan(muted + 5);
+
+  await mine.hover();
+  await mine.getByRole('button', { name: 'Pop out Infinix' }).click();
+  await expect(mine).toHaveCount(0);
+  const popped = (await heard()).starts;
+  await expect.poll(async () => (await heard()).starts).toBeGreaterThan(popped + 5);
 });

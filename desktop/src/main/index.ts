@@ -14,9 +14,9 @@ import { isTrusted, issueToken } from './trust.ts';
 import { startAirplay } from './airplay.ts';
 import type { Airplay, AirplayEvent } from './airplay.ts';
 import { startMirroring360 } from './mirroring360.ts';
-import type { Mirroring360 } from './mirroring360.ts';
+import type { Mirroring360, SoundEvent } from './mirroring360.ts';
 
-type Event = ServerEvent | AirplayEvent | { kind: 'problem'; text: string } | { kind: 'full-screen'; on: boolean };
+type Event = ServerEvent | AirplayEvent | SoundEvent | { kind: 'problem'; text: string } | { kind: 'full-screen'; on: boolean };
 const pagePath = join(__dirname, 'index.html');
 const pageUrl = pathToFileURL(pagePath).href;
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -216,8 +216,10 @@ async function start() {
       : String(error));
   }
   const mirroringPort = Number(process.env.CHILL_MIRRORING360_PORT ?? 7100);
+  const airplayPort = Number(process.env.CHILL_AIRPLAY_PORT ?? 47110);
   try {
-    mirroring360 = await startMirroring360({ port: mirroringPort, onEvent: route });
+    // Copy n of AirPlay uses airplayPort + 10n to +2, so +3 is free.
+    mirroring360 = await startMirroring360({ port: mirroringPort, soundPort: airplayPort + 3, onEvent: route });
   } catch (error) {
     problem((error as NodeJS.ErrnoException).code === 'EADDRINUSE'
       ? `Mirroring360 can't connect: port ${mirroringPort} is already in use.`
@@ -226,7 +228,8 @@ async function start() {
   airplay = startAirplay({
     program: process.env.CHILL_UXPLAY ?? (app.isPackaged
       ? join(process.resourcesPath, 'uxplay', process.platform === 'win32' ? 'uxplay.exe' : 'uxplay') : join(__dirname, '..', 'uxplay', 'out', process.platform === 'win32' ? 'uxplay.exe' : 'uxplay')),
-    dir, computerId: settings.computerId, port: Number(process.env.CHILL_AIRPLAY_PORT ?? 47110), onEvent: publish, open: settings.autoAccept,
+    dir, computerId: settings.computerId, port: airplayPort, onEvent: publish, open: settings.autoAccept,
+    soundPort: mirroring360?.soundPort, onSound: (address, timingPort) => mirroring360?.sound(address, timingPort),
   });
   if (!window.isDestroyed()) await window.loadFile(pagePath);
 }

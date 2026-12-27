@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { cleanName } from '../shared/protocol.ts';
@@ -66,6 +67,8 @@ function lines(stream: Readable, receive: (line: string) => void) {
 
 export function startAirplay(o: {
   program: string; dir: string; computerId: string; port: number; open: boolean;
+  soundPort?: number;
+  onSound?(address: string, timingPort: number): void;
   onEvent(e: AirplayEvent): void;
   timings?: { quickExitMs?: number; retryMs?: number; codeMs?: number };
 }): Airplay {
@@ -123,6 +126,11 @@ export function startAirplay(o: {
     if (line === 'Initialized server socket(s)' && copy.state === 'starting') {
       copy.state = 'spare';
       o.onEvent({ kind: 'airplay', name });
+      return;
+    }
+    const sound = /^chill sound (\S+) (\d{1,5})$/.exec(line);
+    if (sound && isIP(sound[1]!) && Number(sound[2]) >= 1 && Number(sound[2]) <= 65535) {
+      o.onSound?.(sound[1]!, Number(sound[2]));
       return;
     }
     if (copy.state !== 'spare') return;
@@ -197,7 +205,7 @@ export function startAirplay(o: {
       if (copy.state === 'ended') return;
       const hardware = '02:' + [...hash(`${o.computerId}/0`).subarray(0, 5)].map(byte => byte.toString(16).padStart(2, '0')).join(':');
       const started = Date.now();
-      const env = { ...process.env, UXPLAYRC: process.platform === 'win32' ? 'NUL' : '/dev/null', CHILL_STDIN: '1' };
+      const env = { ...process.env, UXPLAYRC: process.platform === 'win32' ? 'NUL' : '/dev/null', CHILL_STDIN: '1', ...(o.soundPort && { CHILL_SOUND_PORT: String(o.soundPort) }) };
       const plugins = join(dirname(o.program), 'gstreamer-1.0');
       if (statSync(plugins, { throwIfNoEntry: false })?.isDirectory()) {
         Object.assign(env, {

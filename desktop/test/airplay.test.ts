@@ -34,8 +34,10 @@ async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 
   const pendingAnswers = new Map<string, string>();
   const media = new Set<string>();
   const jobs = new Set<Promise<void>>();
+  const sounds: [string, number][] = [];
   const airplay = startAirplay({
-    program, dir, computerId: 'computer', port, timings, open,
+    program, dir, computerId: 'computer', port, timings, open, soundPort: 27290,
+    onSound: (address, timingPort) => sounds.push([address, timingPort]),
     onEvent(e) {
       events.push(e);
       if (e.kind === 'slot-signal' && e.message.type === 'offer') {
@@ -124,7 +126,7 @@ async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 
       assert.ok(waiting.size <= 1, 'two waiting programs overlap');
     }
   }
-  return { airplay, events, dir, port, command, spare, start, media, offers, answer, ready, history, oneSpare };
+  return { airplay, events, dir, port, sounds, command, spare, start, media, offers, answer, ready, history, oneSpare };
 }
 
 test('UxPlay starts only once the page is linked', async t => {
@@ -484,4 +486,17 @@ test('bundled GStreamer paths are set only when the plugin folder exists', async
   f.airplay.setOpen(false);
   await f.spare(3);
   assert.equal(f.history().filter(e => e.event === 'start').at(-1)!.env.GST_PLUGIN_SCANNER_1_0, join(dir, 'gst-plugin-scanner'));
+});
+
+test('a sound line calls onSound and bad lines do not', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  await f.command(0, 'line chill sound 192.168.1.5 6001');
+  for (const bad of ['chill sound 192.168.1.5 0', 'chill sound 192.168.1.5 65536', 'chill sound 192.168.1.5 600100',
+    'chill sound 300.1.1.1 6001', 'chill sound name 6001', 'chill sound 192.168.1.5', 'chill sound 192.168.1.5 6001 x',
+    ' chill sound 192.168.1.5 6001', 'x chill sound 192.168.1.5 6001']) await f.command(0, 'line ' + bad);
+  await f.command(0, 'line chill sound fe80::1 1');
+  await until(() => f.sounds.length >= 2);
+  await delay(200);
+  assert.deepEqual(f.sounds, [['192.168.1.5', 6001], ['fe80::1', 1]]);
 });

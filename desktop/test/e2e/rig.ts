@@ -28,6 +28,8 @@ export async function reservePort(port: number) {
 export type Fixture = {
   port: number;
   mirroring360Port: number;
+  // Where the Mirroring360 sound arrives: the AirPlay base port + 3.
+  soundPort: number;
   launch(port?: number, extraArgs?: string[], env?: Record<string, string>): Promise<Page>;
   app(): ElectronApplication;
   closeApp(): Promise<void>;
@@ -55,6 +57,7 @@ export const test = base.extend<{ rig: Fixture }>({
       await use({
         port,
         mirroring360Port,
+        soundPort: airplayPort + 3,
         async launch(override = port, extraArgs = [], extraEnv = {}) {
           app = await _electron.launch({
             cwd: desktop,

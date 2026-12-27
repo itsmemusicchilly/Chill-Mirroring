@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
+import { createSocket } from 'node:dgram';
+import type { Socket as Udp } from 'node:dgram';
 import { connect, createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,13 +11,13 @@ import { RTCPeerConnection, RtpPacket, useH264, useOPUS } from 'werift';
 import { deviceId } from '../src/main/airplay.ts';
 import type { AirplayEvent } from '../src/main/airplay.ts';
 import { packetize, startMirroring360 } from '../src/main/mirroring360.ts';
-import type { Mirroring360 } from '../src/main/mirroring360.ts';
+import type { Mirroring360, SoundEvent } from '../src/main/mirroring360.ts';
 import type { ServerEvent } from '../src/main/server.ts';
 import type { ComputerMessage, PhoneMessage } from '../src/shared/protocol.ts';
 import { avcc, connectMirroring360, packet, post, u32 } from './fake-mirroring360.ts';
 import type { FakeMirroring360 } from './fake-mirroring360.ts';
 
-type Event = ServerEvent | AirplayEvent;
+type Event = ServerEvent | AirplayEvent | SoundEvent;
 type Page = { peer: RTCPeerConnection; packets: RtpPacket[]; queue: Promise<void>; answered: boolean; held: ComputerMessage[] };
 
 const sps = Buffer.from([0x67, 0x42, 0xe0, 0x1f, 0xda, 0x01]);
@@ -81,7 +83,38 @@ function pictures(packets: RtpPacket[]) {
   return result;
 }
 
-async function fixture(t: TestContext, o: { page?: boolean; timings?: Parameters<typeof startMirroring360>[0]['timings'] } = {}) {
+function bindUdp(address: string, port = 0) {
+  return new Promise<Udp>((resolve, reject) => {
+    const socket = createSocket('udp4');
+    socket.once('error', error => {
+      try { socket.close(); } catch { /* never opened */ }
+      reject(error);
+    });
+    socket.bind(port, address, () => resolve(socket));
+  });
+}
+
+async function udp(t: TestContext, address = '127.0.0.1', port = 0) {
+  const socket = await bindUdp(address, port);
+  t.after(() => socket.close());
+  return socket;
+}
+
+async function freeSoundPort() {
+  for (;;) {
+    const base = 30000 + randomInt(10000);
+    const opened = await Promise.allSettled([0, 1, 2].map(n => bindUdp('0.0.0.0', base + n)));
+    for (const result of opened) if (result.status === 'fulfilled') result.value.close();
+    if (opened.every(result => result.status === 'fulfilled')) return base;
+  }
+}
+
+const rtp = (sequence: number, payload = Buffer.from([sequence & 255, sequence >> 8, 7, 7]), type = 96, version = 2) =>
+  Buffer.concat([Buffer.from([version << 6, type, sequence >> 8, sequence & 255, 0, 0, 0, 0, 0, 0, 0, 1]), payload]);
+const sendTo = (socket: Udp, port: number, data: Buffer) =>
+  new Promise<void>((resolve, reject) => socket.send(data, port, '127.0.0.1', error => error ? reject(error) : resolve()));
+
+async function fixture(t: TestContext, o: { page?: boolean; soundPort?: number; timings?: Parameters<typeof startMirroring360>[0]['timings'] } = {}) {
   const events: Event[] = [];
   const pages = new Map<string, Page>();
   const port = await freePort();
@@ -124,8 +157,9 @@ async function fixture(t: TestContext, o: { page?: boolean; timings?: Parameters
     }).catch(() => {});
   }
 
+  const soundPort = o.soundPort ?? await freeSoundPort();
   m = await startMirroring360({
-    port, timings: o.timings,
+    port, soundPort, timings: o.timings,
     onEvent(e) {
       events.push(e);
       if (e.kind === 'slot-signal' && o.page !== false) signal(e.slot, e.message);
@@ -136,7 +170,8 @@ async function fixture(t: TestContext, o: { page?: boolean; timings?: Parameters
     await Promise.all([...pages.values()].map(page => page.peer.close()));
   });
   return {
-    m, port, events, pages,
+    m, port, soundPort, events, pages,
+    sounds: () => events.filter((e): e is SoundEvent => e.kind === 'sound'),
     // What the page is told, without the signalling in between.
     kinds: () => events.map(e => e.kind).filter(kind => kind !== 'slot-signal'),
     async request(name: string) {
@@ -426,4 +461,112 @@ test('packetize: parameter sets, fragments, marker and numbers', () => {
   const plain = packetize([nal(1, 10)], [sps, pps], 1, stream).map(p => RtpPacket.deSerialize(p));
   assert.equal(plain.length, 1);
   assert.equal(plain[0]!.header.marker, true);
+});
+
+test('sound is passed on only after Accept and only from the address of that phone', async t => {
+  const f = await fixture(t);
+  const phone = await connectMirroring360({ port: f.port, name: 'Ann' });
+  t.after(() => phone.stop());
+  const request = await f.request('Ann');
+  f.m.sound('127.0.0.1', 6001);
+  const mine = await udp(t);
+  const other = await udp(t, '127.0.0.2');
+  await sendTo(mine, f.soundPort, rtp(1));
+  await delay(100);
+  assert.equal(f.sounds().length, 0);
+
+  f.m.accept(request.connId);
+  await within(phone.answered, 15000);
+  const connected = f.events.find((e): e is Extract<Event, { kind: 'connected' }> => e.kind === 'connected')!;
+  assert.equal(connected.audio, true);
+  await sendTo(other, f.soundPort, rtp(2));
+  await sendTo(mine, f.soundPort, rtp(2));
+  await until(() => f.sounds().length === 1);
+  await delay(100);
+  const [event] = f.sounds();
+  assert.equal(f.sounds().length, 1);
+  assert.equal(event!.slot, connected.slot);
+  assert.deepEqual([...event!.data], [2, 0, 7, 7]);
+  assert.equal(Buffer.isBuffer(event!.data), false);
+  assert.equal(event!.data.buffer.byteLength, 4);
+});
+
+test('packets that are not sound are dropped; old and doubled ones too, across the 16-bit wrap', async t => {
+  const f = await fixture(t);
+  const { slot } = await live(t, f, { name: 'Ann' });
+  f.m.sound('127.0.0.1', 6001);
+  const mine = await udp(t);
+  const send = (data: Buffer) => sendTo(mine, f.soundPort, data);
+  await send(rtp(9, undefined, 96, 1));
+  await send(rtp(9, undefined, 97));
+  await send(rtp(9, Buffer.alloc(0)));
+  await send(rtp(9, Buffer.alloc(2037)));
+  for (const sequence of [65534, 65535, 0, 1, 1, 65535, 0, 2]) await send(rtp(sequence));
+  await until(() => f.sounds().length === 5);
+  await delay(100);
+  assert.deepEqual(f.sounds().map(e => e.data[0]! | e.data[1]! << 8), [65534, 65535, 0, 1, 2]);
+  assert.ok(f.sounds().every(e => e.slot === slot));
+
+  f.m.sound('127.0.0.1', 6001);
+  await send(rtp(1));
+  await until(() => f.sounds().length === 6);
+});
+
+test('the page learns about sound: in the first connected, or in place later', async t => {
+  const f = await fixture(t);
+  const first = await live(t, f, { name: 'Ann' });
+  const connected = () => f.events.filter(e => e.kind === 'connected');
+  assert.equal((connected()[0] as { audio: boolean }).audio, false);
+  f.m.sound('::ffff:127.0.0.1', 6001);
+  assert.deepEqual(connected()[1], { kind: 'connected', deviceId: first.id, name: 'Ann', audio: true });
+  f.m.sound('127.0.0.1', 6001);
+  assert.equal(connected().length, 2);
+});
+
+test('timing requests go to the phone every time until its phone ends', async t => {
+  const f = await fixture(t, { timings: { timingMs: 50 } });
+  const { phone } = await live(t, f, { name: 'Ann' });
+  const listener = await udp(t);
+  const requests: { data: Buffer; port: number }[] = [];
+  listener.on('message', (data, from) => requests.push({ data, port: from.port }));
+  f.m.sound('127.0.0.1', listener.address().port);
+  await until(() => requests.length >= 3);
+  const { data, port } = requests[0]!;
+  assert.equal(port, f.soundPort + 2);
+  assert.equal(data.length, 32);
+  assert.equal(data.readUInt32BE(0), 0x80d20007);
+  assert.ok(data.subarray(4, 24).every(byte => byte === 0));
+  assert.ok(Math.abs(data.readUInt32BE(24) - 2208988800 - Date.now() / 1000) < 5);
+
+  phone.socket.destroy();
+  await until(() => f.events.some(e => e.kind === 'stopped'));
+  await delay(100);
+  const count = requests.length;
+  await delay(250);
+  assert.equal(requests.length, count);
+});
+
+test('timing requests stop when no phone comes before the time for Accept is over', async t => {
+  const f = await fixture(t, { timings: { timingMs: 50, waitMs: 200 } });
+  const listener = await udp(t);
+  let count = 0;
+  listener.on('message', () => count++);
+  f.m.sound('127.0.0.1', listener.address().port);
+  await until(() => count >= 2);
+  await delay(350);
+  const seen = count;
+  await delay(250);
+  assert.equal(count, seen);
+});
+
+test('without free ports the picture still works and there is no sound', async t => {
+  const base = await freeSoundPort();
+  const blocker = await bindUdp('0.0.0.0', base + 2);
+  const f = await fixture(t, { soundPort: base });
+  assert.equal(f.m.soundPort, undefined);
+  await live(t, f, { name: 'Ann' });
+  f.m.sound('127.0.0.1', 6001);
+  assert.equal(f.events.filter(e => e.kind === 'connected').length, 1);
+  blocker.close();
+  await udp(t, '0.0.0.0', base);
 });

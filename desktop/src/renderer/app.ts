@@ -4,6 +4,7 @@ import { placePhone, swapPhones } from '../shared/order.ts';
 import { renderGrid } from './grid.ts';
 import { PhoneLink } from './link.ts';
 import { popOut } from './popout.ts';
+import { PhoneSound } from './sound.ts';
 
 declare global { interface Window { chill: Chill } }
 
@@ -29,6 +30,7 @@ type Phone = {
   disconnect: HTMLButtonElement;
   bringBack: HTMLButtonElement;
   popup?: { close(): void };
+  pcm?: PhoneSound;
   dropTimer?: number;
 };
 
@@ -268,6 +270,8 @@ function createPhone(id: string, name: string, audio: boolean, slotId?: string):
     if (p.muted) mutedPhones.add(id);
     else mutedPhones.delete(id);
     refresh(p);
+    // What is already scheduled would play on for a moment.
+    if (p.muted) { p.pcm?.close(); p.pcm = undefined; }
   });
   popOut.addEventListener('click', () => {
     if (p.home === 'window') return returnToGrid(id);
@@ -312,6 +316,7 @@ function removePhone(id: string): void {
   // Closing the window here never reaches returnToGrid: the phone is gone.
   p.popup?.close();
   p.link.close();
+  p.pcm?.close();
   p.video.srcObject = null;
   // A removed tile never gets its dragend, so end the drag here.
   if (dragId === id) endDrag();
@@ -430,7 +435,16 @@ function handle(e: PageEvent): void {
     case 'slot-signal':
       slotLink(e.slot).handle(e.message).catch(err => console.error(err));
       break;
+    case 'sound': {
+      const link = slots.get(e.slot);
+      const p = link && [...phones.values()].find(q => q.link === link);
+      if (!p || p.video.muted) break;
+      p.pcm ??= new PhoneSound();
+      p.pcm.play(e.data);
+      break;
+    }
     case 'slot-gone':
+      for (const p of phones.values()) if (p.link === slots.get(e.slot)) { p.pcm?.close(); p.pcm = undefined; }
       slots.get(e.slot)?.close();
       slots.delete(e.slot);
       dropRequest(`code:${e.slot}`);
