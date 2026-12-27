@@ -1,5 +1,22 @@
 import Bonjour from 'bonjour-service';
 import type { EventEmitter } from 'node:events';
+import { networkInterfaces } from 'node:os';
+
+// The addresses a phone on the same network can reach: no containers, VPNs or virtual machines.
+export function lanAddresses(all = networkInterfaces()): string[] {
+  const cards = Object.entries(all)
+    .filter(([name]) => !/docker|bridge|veth|virbr|tailscale|wireguard|^(?:br[-\d]|wg(?:\d|[-_])|tun|tap)/i.test(name))
+    .sort(([a], [b]) => Number(!/^(en|eth|wl|wlan|wi)/i.test(a)) - Number(!/^(en|eth|wl|wlan|wi)/i.test(b)));
+  return [...new Set(cards.flatMap(([, entries]) => (entries ?? [])
+    .filter(entry => entry.family === 'IPv4' && !entry.internal &&
+      /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address))
+    .map(entry => entry.address)))];
+}
+
+type DnsRecord = { type: string; name: string; data?: unknown };
+export function lanRecords(records: DnsRecord[], addresses: string[]): DnsRecord[] {
+  return records.filter(r => r.type !== 'AAAA' && (r.type !== 'A' || addresses.includes(r.data as string)));
+}
 
 export function advertise(o: { name: string; computerId: string; port: number }): () => void {
   const log = (error: unknown) => console.error('Chill Mirroring discovery failed', error);
@@ -42,7 +59,13 @@ export function advertise(o: { name: string; computerId: string; port: number })
     const service = bonjour.publish({
       name: o.name, type: 'chillmirroring', protocol: 'tcp', port: o.port,
       txt: { v: '1', id: o.computerId },
+      // Its own name, so it can't clash with the one the system announces.
+      host: `chill-${o.computerId}.local`,
     });
+    // The library announces every network card, and a phone may pick one it can't reach.
+    const announced = service as unknown as { records(): DnsRecord[] };
+    const records = announced.records.bind(service);
+    announced.records = () => lanRecords(records(), lanAddresses());
     service.on('error', log);
   } catch (error) {
     log(error);

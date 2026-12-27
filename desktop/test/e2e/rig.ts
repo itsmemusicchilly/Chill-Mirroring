@@ -12,7 +12,7 @@ export { expect };
 
 const desktop = fileURLToPath(new URL('../../', import.meta.url));
 
-export async function reservePort(port = 0) {
+export async function reservePort(port: number) {
   const server = createServer();
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -29,15 +29,14 @@ export type Fixture = {
   launch(port?: number): Promise<Page>;
   app(): ElectronApplication;
   closeApp(): Promise<void>;
-  phones(count: number, audio?: boolean, names?: string[]): Promise<FakePhone[]>;
+  phones(count: number, audio?: boolean, names?: string[], audioTrack?: boolean): Promise<FakePhone[]>;
 };
 
 export const test = base.extend<{ rig: Fixture }>({
-  rig: async ({}, use) => {
+  rig: async ({}, use, info) => {
     const dir = await mkdtemp(join(tmpdir(), 'chill-grid-'));
-    const reservation = await reservePort();
-    const port = reservation.port;
-    await reservation.close();
+    // One port per worker, below the range the system hands out, so nothing else can take it in between.
+    const port = 27200 + info.parallelIndex;
     let app: ElectronApplication | undefined;
     const phones: FakePhone[] = [];
     async function closeApp() {
@@ -65,8 +64,8 @@ export const test = base.extend<{ rig: Fixture }>({
           return app;
         },
         closeApp,
-        async phones(count, audio = false, names) {
-          const added = await startFakePhones({ count, audio, names, port });
+        async phones(count, audio = false, names, audioTrack) {
+          const added = await startFakePhones({ count, audio, names, port, audioTrack });
           phones.push(...added);
           return added;
         },

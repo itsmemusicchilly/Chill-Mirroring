@@ -73,6 +73,7 @@ let view: 'grid' | 'windows' = 'grid';
 let order: string[] = [];
 let dragId: string | null = null;
 const phones = new Map<string, Phone>();
+const mutedPhones = new Set<string>();
 const requests = new Map<string, HTMLElement>();
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): HTMLElementTagNameMap[K] {
@@ -171,7 +172,7 @@ function refresh(p: Phone): void {
   p.tile.setAttribute('aria-label', p.name);
   p.nameEl.textContent = p.name;
   p.nameEl.setAttribute('title', p.name);
-  p.video.muted = p.muted;
+  p.video.muted = !p.audio || p.muted;
   p.sound.disabled = !p.audio;
   if (!p.audio) {
     p.sound.setAttribute('aria-label', `No sound from ${p.name}`);
@@ -243,12 +244,17 @@ function createPhone(id: string, name: string, audio: boolean): Phone {
   slot.append(slotName, slotNote, bringBack);
 
   const p: Phone = {
-    id, name, audio, muted: false, home: 'grid', tile, slot, video, nameEl, slotName, sound, popOut, disconnect, bringBack,
+    id, name, audio, muted: mutedPhones.has(id), home: 'grid', tile, slot, video, nameEl, slotName, sound, popOut, disconnect, bringBack,
     link: new PhoneLink(id, m => chill.send(id, m), () => showVideo(p)),
   };
   refresh(p);
 
-  sound.addEventListener('click', () => { p.muted = !p.muted; refresh(p); });
+  sound.addEventListener('click', () => {
+    p.muted = !p.muted;
+    if (p.muted) mutedPhones.add(id);
+    else mutedPhones.delete(id);
+    refresh(p);
+  });
   popOut.addEventListener('click', () => {
     if (p.home === 'window') return returnToGrid(id);
     placeTile(id, 'window');
@@ -314,7 +320,9 @@ function dropRequest(connId: string): void {
 }
 
 function addRequest(connId: string, name: string): void {
+  if (dialog.open) dialog.close();
   const row = h('div', 'request');
+  row.setAttribute('role', 'alert');
   const text = h('span', 'text');
   text.textContent = `${name} wants to share its screen`;
   const accept = textButton('Accept', 'primary', `Accept ${name}`);

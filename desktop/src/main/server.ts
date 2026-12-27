@@ -191,13 +191,29 @@ export async function startServer(o: {
       c.socket.close();
     },
     close() {
-      closing ??= new Promise<void>((resolve, reject) => {
-        for (const c of pending.values()) finish(c);
-        for (const c of accepted.values()) finish(c);
-        for (const socket of wss.clients) socket.terminate();
-        wss.close();
-        https.close(error => error ? reject(error) : resolve());
-      });
+      closing ??= Promise.all([
+        new Promise<void>(resolve => {
+          for (const c of pending.values()) {
+            send(c, { type: 'declined' });
+            finish(c);
+          }
+          for (const c of accepted.values()) {
+            send(c, { type: 'stop' });
+            finish(c);
+          }
+          for (const socket of wss.clients) socket.close();
+          const deadline = setTimeout(() => {
+            for (const socket of wss.clients) socket.terminate();
+          }, 750);
+          wss.close(() => {
+            clearTimeout(deadline);
+            resolve();
+          });
+        }),
+        new Promise<void>((resolve, reject) => {
+          https.close(error => error ? reject(error) : resolve());
+        }),
+      ]).then(() => {});
       return closing;
     },
   };

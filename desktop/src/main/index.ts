@@ -1,11 +1,11 @@
-import { app, BrowserWindow, ipcMain, session } from 'electron';
-import { hostname, networkInterfaces } from 'node:os';
+import { app, BrowserWindow, ipcMain, Menu, session } from 'electron';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { MAX_MESSAGE_BYTES, PORT } from '../shared/protocol.ts';
 import type { ComputerMessage } from '../shared/protocol.ts';
 import { loadOrCreateCert } from './cert.ts';
-import { advertise } from './discovery.ts';
+import { advertise, lanAddresses } from './discovery.ts';
 import { startServer } from './server.ts';
 import type { PhoneServer, ServerEvent } from './server.ts';
 import { loadSettings, saveSettings } from './settings.ts';
@@ -41,16 +41,6 @@ function problem(text: string) {
   publish({ kind: 'problem', text });
 }
 
-function addresses(): string[] {
-  const cards = Object.entries(networkInterfaces())
-    .filter(([name]) => !/docker|bridge|veth|virbr|tailscale|wireguard|^(?:br[-\d]|wg(?:\d|[-_])|tun|tap)/i.test(name))
-    .sort(([a], [b]) => Number(!/^(en|eth|wl|wlan|wi)/i.test(a)) - Number(!/^(en|eth|wl|wlan|wi)/i.test(b)));
-  return [...new Set(cards.flatMap(([, entries]) => (entries ?? [])
-    .filter(entry => entry.family === 'IPv4' && !entry.internal &&
-      /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address))
-    .map(entry => entry.address)))];
-}
-
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -78,6 +68,7 @@ function focusWindow() {
 }
 
 async function start() {
+  if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
   const dir = app.getPath('userData');
   const { settings, warning } = loadSettings(dir);
   if (warning) problem(warning);
@@ -147,7 +138,7 @@ async function start() {
   });
   ipcMain.handle('chill:getState', event => {
     if (!validSender(event)) throw new Error('Invalid IPC sender');
-    return { layout: settings.layout, view: settings.view, order: settings.order, addresses: addresses() };
+    return { layout: settings.layout, view: settings.view, order: settings.order, addresses: lanAddresses() };
   });
   ipcMain.on('chill:saveState', (event, value: unknown) => {
     if (!validSender(event) || !record(value)) return;

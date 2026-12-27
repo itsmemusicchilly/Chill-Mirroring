@@ -53,6 +53,7 @@ private const val FPS = 30
 private const val MAX_BITRATE = 8_000_000
 private const val RETRY_FOR_MS = 20_000L
 private const val RETRY_EVERY_MS = 1_000L
+private const val CONNECT_WITHIN_MS = 10_000L
 private const val STREAM = "screen"
 
 class ShareService : Service() {
@@ -162,7 +163,7 @@ class ShareService : Service() {
             else -> getString(R.string.app_name)
         }
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
             .setOngoing(true)
@@ -227,11 +228,13 @@ class ShareService : Service() {
 
         if (wantSound) {
             startPlaybackCapture(screen.mediaProjection)
-            val constraints = MediaConstraints()
-            for (key in listOf("googEchoCancellation", "googNoiseSuppression", "googAutoGainControl", "googHighpassFilter")) {
-                constraints.mandatory.add(MediaConstraints.KeyValuePair(key, "false"))
+            if (playbackRecord != null) {
+                val constraints = MediaConstraints()
+                for (key in listOf("googEchoCancellation", "googNoiseSuppression", "googAutoGainControl", "googHighpassFilter")) {
+                    constraints.mandatory.add(MediaConstraints.KeyValuePair(key, "false"))
+                }
+                audioSource = f.createAudioSource(constraints).also { audioTrack = f.createAudioTrack("audio", it) }
             }
-            audioSource = f.createAudioSource(constraints).also { audioTrack = f.createAudioTrack("audio", it) }
         }
     }
 
@@ -255,10 +258,17 @@ class ShareService : Service() {
                 // About 100 ms: a bigger queue fills up before sending starts and then delays the sound.
                 .setBufferSizeInBytes(maxOf(RATE * 4 / 10, minimum))
                 .build()
-            record.startRecording()
+            try {
+                record.startRecording()
+                // startRecording can fail without throwing.
+                check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "not recording" }
+            } catch (e: Exception) {
+                record.release()
+                throw e
+            }
             playbackRecord = record
         } catch (e: Exception) {
-            Log.w(TAG, "sound capture could not start; sending silence", e)
+            Log.w(TAG, "sound capture could not start; sending no sound", e)
         }
     }
 
@@ -341,7 +351,6 @@ class ShareService : Service() {
                 if (!offered) {
                     offered = true
                     accepted = true
-                    lostAt = 0
                     setStatus(sharing(reconnecting = false))
                     sendOffer()
                 }
@@ -360,6 +369,7 @@ class ShareService : Service() {
     }
 
     private fun lost() {
+        generation++
         signaling?.close()
         signaling = null
         closePeer()
@@ -395,6 +405,14 @@ class ShareService : Service() {
                     earlyCandidates += message
                 }
             }
+
+            override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
+                when (newState) {
+                    PeerConnection.PeerConnectionState.FAILED -> onMain(id) { lost() }
+                    PeerConnection.PeerConnectionState.CONNECTED -> onMain(id) { lostAt = 0 }
+                    else -> Unit
+                }
+            }
         }) ?: return failedOffer(id)
         peer = pc
 
@@ -415,16 +433,22 @@ class ShareService : Service() {
 
         pc.createOffer(object : Sdp({ failedOffer(id) }) {
             override fun onCreateSuccess(offer: SessionDescription) {
-                pc.setLocalDescription(object : Sdp({ failedOffer(id) }) {
-                    override fun onSetSuccess() = onMain(id) {
-                        signaling?.send(JSONObject().put("type", "offer").put("sdp", offer.description))
-                        offerSent = true
-                        earlyCandidates.forEach { signaling?.send(it) }
-                        earlyCandidates.clear()
-                    }
-                }, offer)
+                onMain(id) {
+                    pc.setLocalDescription(object : Sdp({ failedOffer(id) }) {
+                        override fun onSetSuccess() = onMain(id) {
+                            signaling?.send(JSONObject().put("type", "offer").put("sdp", offer.description))
+                            offerSent = true
+                            earlyCandidates.forEach { signaling?.send(it) }
+                            earlyCandidates.clear()
+                        }
+                    }, offer)
+                }
             }
         }, MediaConstraints())
+        // WebRTC never reports a failure for a path that was blocked from the start.
+        main.postDelayed({
+            if (id == generation && !ended && pc.connectionState() != PeerConnection.PeerConnectionState.CONNECTED) lost()
+        }, CONNECT_WITHIN_MS)
     }
 
     private fun closePeer() {
@@ -446,12 +470,15 @@ class ShareService : Service() {
         signaling = null
         quietly { getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener) }
 
+        val projection = capturer?.mediaProjection
+        // Closing the peer stops the audio thread that reads the record.
+        closePeer()
         val record = playbackRecord
         playbackRecord = null
         quietly { record?.stop() }
         quietly { record?.release() }
-        closePeer()
         quietly { capturer?.stopCapture() }
+        quietly { projection?.stop() }
         quietly { capturer?.dispose() }
         quietly { videoTrack?.dispose() }
         quietly { videoSource?.dispose() }

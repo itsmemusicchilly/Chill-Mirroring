@@ -98,6 +98,7 @@ class MainActivity : Activity() {
         ShareState.observe(observer)
         discovery = Discovery(this) { list ->
             found = list
+            list.firstOrNull { it.key == selected?.key }?.let { selected = it }
             showComputers()
         }.also { it.start() }
         render()
@@ -186,7 +187,8 @@ class MainActivity : Activity() {
     private fun typedComputer(): Computer? {
         if (address.visibility != View.VISIBLE) return null
         val host = address.text.toString().trim()
-        return if (host.isEmpty()) null else Computer(host, host, PORT, "host:$host")
+        if (host.isEmpty()) return null
+        return found.firstOrNull { it.host == host && it.port == PORT } ?: Computer(host, host, PORT, "host:$host")
     }
 
     private fun updateStart() {

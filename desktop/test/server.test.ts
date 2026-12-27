@@ -388,3 +388,36 @@ test('a phone disconnected while unreachable must be accepted again; one that he
   again.send({ ...hello, token: accepted.token });
   assert.equal((await again.next()).type, 'accepted');
 });
+
+test('closing notifies accepted and waiting phones', async t => {
+  const f = await fixture(t);
+  const live = await f.connect();
+  live.send(hello);
+  await live.next();
+  f.server.accept(f.request());
+  await live.next();
+  const waiting = await f.connect();
+  waiting.send({ ...hello, deviceId: randomUUID() });
+  await waiting.next();
+
+  await f.server.close();
+  assert.deepEqual(await live.next(), { type: 'stop' });
+  assert.deepEqual(await waiting.next(), { type: 'declined' });
+});
+
+test('closing finishes promptly when an accepted phone is paused', async t => {
+  const f = await fixture(t);
+  const phone = await f.connect();
+  phone.send(hello);
+  await phone.next();
+  f.server.accept(f.request());
+  await phone.next();
+  phone.ws.pause();
+  try {
+    const start = Date.now();
+    await f.server.close();
+    assert.ok(Date.now() - start < 1100, 'closing took too long');
+  } finally {
+    phone.ws.resume();
+  }
+});

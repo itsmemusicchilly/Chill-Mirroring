@@ -168,3 +168,74 @@ test('if port 47100 is taken, the window says so', async ({ rig }) => {
     await occupied.close();
   }
 });
+
+test('a request closes Add phone and announces the request before acceptance', async ({ rig }) => {
+  const page = await rig.launch();
+  await page.getByRole('button', { name: 'Add phone' }).click();
+  await expect(page.locator('#add-phone')).toBeVisible();
+  const [phone] = await rig.phones(1);
+  await expect.soft(page.locator('#requests .request')).toHaveAttribute('role', 'alert');
+  await accept(page, phone!);
+  await expect(page.locator('#add-phone')).toBeHidden();
+});
+
+test('the application menu is removed outside macOS', async ({ rig }) => {
+  test.skip(process.platform === 'darwin');
+  await rig.launch();
+  expect(await rig.app().evaluate(({ Menu }) => Menu.getApplicationMenu() === null)).toBe(true);
+});
+
+test('a muted phone returning after its tile expires stays muted', async ({ rig }) => {
+  const page = await rig.launch();
+  const [phone] = await add(page, rig, 1, true);
+  const phoneTile = tile(page, phone!);
+  await phoneTile.hover();
+  await phoneTile.getByRole('button', { name: `Mute ${phone!.name}` }).click();
+  await phone!.dropNetwork();
+  await expect(phoneTile).toHaveClass(/reconnecting/);
+  await expect(phoneTile).toHaveCount(0, { timeout: 12_000 });
+  await phone!.reconnect();
+  await expect(phoneTile).toBeVisible();
+  await expect(phoneTile.locator('video')).toHaveJSProperty('muted', true);
+  await expect(phoneTile.getByRole('button', { name: `Unmute ${phone!.name}` })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a phone claiming no sound stays muted even when it sends audio', async ({ rig }) => {
+  const page = await rig.launch();
+  const [silent] = await rig.phones(1, false, ['Silent'], true);
+  await accept(page, silent!);
+  const [audible] = await add(page, rig, 1, true);
+  await playing(page);
+  const video = tile(page, silent!).locator('video');
+  await expect.poll(() => video.evaluate(element =>
+    ((element as HTMLVideoElement).srcObject as MediaStream).getAudioTracks().length)).toBe(1);
+  await expect(video).toHaveJSProperty('muted', true);
+  await expect(tile(page, silent!).getByRole('button', { name: 'No sound from Silent' })).toBeDisabled();
+  await expect(tile(page, audible!).locator('video')).toHaveJSProperty('muted', false);
+});
+
+test('every top bar button and its words fit at the minimum width', async ({ rig }) => {
+  const page = await rig.launch();
+  await rig.app().evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(480, 600));
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(480);
+  const buttons = page.locator('.topbar button:visible');
+  await expect(buttons).toHaveCount(4);
+  for (const button of await buttons.all()) {
+    expect(await button.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= window.innerWidth && rect.top >= 0 && rect.bottom <= window.innerHeight &&
+        element.scrollHeight <= element.clientHeight;
+    })).toBe(true);
+  }
+});
+
+test('a phone name containing HTML is displayed literally', async ({ rig }) => {
+  const page = await rig.launch();
+  const title = await page.title();
+  const name = `<img src=x onerror="document.title='broken'">`;
+  const [phone] = await rig.phones(1, false, [name]);
+  await expect(page.locator('#requests .request .text')).toHaveText(`${name} wants to share its screen`);
+  await accept(page, phone!);
+  await expect(tile(page, phone!).locator('.name')).toHaveText(name);
+  expect(await page.title()).toBe(title);
+});

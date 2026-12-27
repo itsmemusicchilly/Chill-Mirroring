@@ -97,7 +97,7 @@ async function initialise(page: Page, number: number, audio: boolean) {
   }, { number, audio });
 }
 
-async function makePhone(browser: Browser, name: string, number: number, audio: boolean, port: number): Promise<FakePhone> {
+async function makePhone(browser: Browser, name: string, number: number, audio: boolean, port: number, audioTrack: boolean): Promise<FakePhone> {
   const page = await browser.newPage();
   const deviceId = randomUUID();
   let token: string | undefined;
@@ -117,7 +117,7 @@ async function makePhone(browser: Browser, name: string, number: number, audio: 
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   });
   await page.exposeFunction('phoneConnected', () => resolveConnected());
-  await initialise(page, number, audio);
+  await initialise(page, number, audioTrack);
 
   let delivery = Promise.resolve();
   async function close(sendStop: boolean) {
@@ -173,7 +173,7 @@ async function makePhone(browser: Browser, name: string, number: number, audio: 
   }
 }
 
-export async function startFakePhones(o: { count: number; audio: boolean; names?: string[]; port: number }): Promise<FakePhone[]> {
+export async function startFakePhones(o: { count: number; audio: boolean; names?: string[]; port: number; audioTrack?: boolean }): Promise<FakePhone[]> {
   if (o.count === 0) return [];
   const browser = await chromium.launch({
     channel: 'chrome', headless: true,
@@ -183,7 +183,7 @@ export async function startFakePhones(o: { count: number; audio: boolean; names?
   const phones: FakePhone[] = [];
   try {
     for (let i = 0; i < o.count; i++) {
-      phones.push(await makePhone(browser, o.names?.[i] ?? `Phone ${i + 1}`, i + 1, o.audio, o.port));
+      phones.push(await makePhone(browser, o.names?.[i] ?? `Phone ${i + 1}`, i + 1, o.audio, o.port, o.audioTrack ?? o.audio));
     }
     let remaining = phones.length;
     for (const phone of phones) {
