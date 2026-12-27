@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import type { Socket } from 'node:net';
 
@@ -15,9 +16,10 @@ export type FakeMirroring360 = {
   stop(): void;
 };
 
-type Options = { port: number; name?: string; deviceId?: string; userAgent?: string };
+type Options = { port: number; name?: string; deviceId?: string; userAgent?: string; file?: string };
 
 const START = Buffer.from([0, 0, 1]);
+const AUD = Buffer.from([0, 0, 1, 9]);
 
 export function packet(type: number, payload: Buffer = Buffer.alloc(0), length = payload.length) {
   const header = Buffer.alloc(128);
@@ -82,8 +84,10 @@ export async function startFakeMirroring360(o: Options): Promise<FakeMirroring36
   const { socket } = phone;
   let gst: ChildProcess | undefined;
   let keepAlive: ReturnType<typeof setInterval> | undefined;
+  let playing: ReturnType<typeof setInterval> | undefined;
   const stop = () => {
     clearInterval(keepAlive);
+    clearInterval(playing);
     gst?.kill('SIGKILL');
     socket.destroy();
   };
@@ -94,13 +98,6 @@ export async function startFakeMirroring360(o: Options): Promise<FakeMirroring36
     if (socket.destroyed) return;
     send(post());
     keepAlive = setInterval(() => send(packet(2)), 1000);
-    gst = spawn('gst-launch-1.0', ['-q', 'videotestsrc', 'is-live=true', 'pattern=ball', '!',
-      'video/x-raw,width=360,height=640,framerate=30/1', '!',
-      'x264enc', 'aud=true', 'tune=zerolatency', 'speed-preset=ultrafast', 'key-int-max=100000', '!',
-      'video/x-h264,profile=constrained-baseline,stream-format=byte-stream,alignment=au', '!',
-      'fdsink', 'fd=1', 'sync=false'], { stdio: ['ignore', 'pipe', 'inherit'] });
-    gst.on('error', console.error);
-
     let sps: Buffer[] = [];
     let pps: Buffer[] = [];
     let fresh = false;
@@ -116,7 +113,7 @@ export async function startFakeMirroring360(o: Options): Promise<FakeMirroring36
       }
       send(packet(0, Buffer.concat(nals.flatMap(nal => [u32(nal.length), nal]))));
     };
-    gst.stdout!.on('data', (chunk: Buffer) => {
+    const feed = (chunk: Buffer) => {
       pending = Buffer.concat([pending, chunk]);
       for (;;) {
         const first = pending.indexOf(START);
@@ -133,7 +130,32 @@ export async function startFakeMirroring360(o: Options): Promise<FakeMirroring36
         else if (type === 9) flush();
         else unit.push(nal);
       }
-    });
+    };
+
+    if (o.file) {
+      // One picture per tick, cut at the access unit delimiters.
+      const bytes = readFileSync(o.file);
+      const pictures: Buffer[] = [];
+      let from = 0;
+      for (let at = bytes.indexOf(AUD, 2); at >= 0; at = bytes.indexOf(AUD, at + 1)) {
+        pictures.push(bytes.subarray(from, at));
+        from = at;
+      }
+      pictures.push(bytes.subarray(from));
+      playing = setInterval(() => {
+        const next = pictures.shift();
+        if (next) feed(next);
+        else clearInterval(playing);
+      }, 1000 / 30);
+      return;
+    }
+    gst = spawn('gst-launch-1.0', ['-q', 'videotestsrc', 'is-live=true', 'pattern=ball', '!',
+      'video/x-raw,width=360,height=640,framerate=30/1', '!',
+      'x264enc', 'aud=true', 'tune=zerolatency', 'speed-preset=ultrafast', 'key-int-max=100000', '!',
+      'video/x-h264,profile=constrained-baseline,stream-format=byte-stream,alignment=au', '!',
+      'fdsink', 'fd=1', 'sync=false'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    gst.on('error', console.error);
+    gst.stdout!.on('data', feed);
   }, () => {});
 
   return { ...phone, stop };
