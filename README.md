@@ -5,7 +5,7 @@
 Shows the screens of your phones and tablets on your computer, several at once, with or without their sound. They connect straight to your computer over your own Wi-Fi: no account, no cable, no ADB, no server in between. Android uses a small app; iPhone and iPad use their own Screen Mirroring button.
 
 - **Works now:** Linux computer, Android 10 or newer. Tested so far on one real phone (Infinix NOTE 40), an Android 14 emulator, and with nine simulated phones for 10 minutes.
-- **New:** iPhone and iPad. Also Android phones with the Mirroring360 Sender app. Four real Apple devices and two Android phones with Mirroring360 shared at the same time (2026-12-27). Not yet tried with a real iPhone.
+- **New:** iPhone and iPad. Also Android phones with the Mirroring360 Sender app. Four real Apple devices and two Android phones with Mirroring360 shared at the same time (2026-12-27). Picture and sound together work with Mirroring360 on a real Samsung phone. Not yet tried with a real iPhone.
 - **Not yet:** Windows and Mac.
 
 ## Install
