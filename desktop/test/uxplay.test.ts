@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { createCipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { connect } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -240,6 +240,18 @@ test('stdin EOF stops UxPlay and withdraws its advertisement', { skip }, async t
   assert.deepEqual(await exited, [0, null]);
   for (let n = 0; n < 20 && !advertised(false); n++) await new Promise(resolve => setTimeout(resolve, 100));
   assert.ok(advertised(false), 'goodbye');
+});
+
+test('UxPlay answers on port + 7 when port + 1 is taken', { skip }, async t => {
+  const base = 27310;
+  // Node shares the port of an outgoing connection with other programs, so a listening server stands in for it.
+  const holder = createServer(socket => socket.destroy());
+  await new Promise<void>(resolve => holder.listen(base + 1, '127.0.0.1', resolve));
+  t.after(() => holder.close());
+  await uxplay(t, base);
+  const b = await dial(base + 7);
+  t.after(() => b.close());
+  assert.notEqual((await b.ask('POST', '/pair-pin-start')).code, 0);
 });
 
 test('without CHILL_STDIN closing stdin leaves UxPlay running', { skip }, async t => {

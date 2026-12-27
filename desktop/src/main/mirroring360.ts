@@ -171,15 +171,16 @@ export async function startMirroring360(o: {
   let closing: Promise<void> | undefined;
 
   let udp: Udp[] = [];
+  let soundPort: number | undefined;
   if (o.soundPort !== undefined) {
-    const base = o.soundPort;
-    const opened = await Promise.allSettled([0, 1, 2].map(n => bindUdp(base + n)));
-    udp = opened.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
-    if (udp.length < 3) {
-      console.error('Mirroring360 sound is off: its ports are in use');
-      for (const socket of udp) socket.close();
-      udp = [];
+    // The next blocks of ten have the same free places.
+    for (const base of [o.soundPort, o.soundPort + 10, o.soundPort + 20]) {
+      const opened = await Promise.allSettled([0, 1, 2].map(n => bindUdp(base + n)));
+      const got = opened.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+      if (got.length === 3) { udp = got; soundPort = base; break; }
+      await Promise.all(got.map(socket => new Promise<void>(resolve => socket.close(() => resolve()))));
     }
+    if (!udp.length) console.error('Mirroring360 sound is off: its ports are in use');
   }
 
   function drop(address: string) {
@@ -360,7 +361,7 @@ export async function startMirroring360(o: {
   });
 
   return {
-    soundPort: udp.length ? o.soundPort : undefined,
+    soundPort,
     sound(address, timingPort) {
       if (!timing || closing) return;
       address = plain(address);

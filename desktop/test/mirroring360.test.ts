@@ -562,14 +562,30 @@ test('timing requests stop when no phone comes before the time for Accept is ove
 
 test('without free ports the picture still works and there is no sound', async t => {
   const base = await freeSoundPort();
-  const blocker = await bindUdp('0.0.0.0', base + 2);
+  const blockers = await Promise.all([2, 12, 22].map(n => bindUdp('0.0.0.0', base + n)));
   const f = await fixture(t, { soundPort: base });
   assert.equal(f.m.soundPort, undefined);
   await live(t, f, { name: 'Ann' });
   f.m.sound('127.0.0.1', 6001);
   assert.equal(f.events.filter(e => e.kind === 'connected').length, 1);
-  blocker.close();
+  for (const blocker of blockers) blocker.close();
   await udp(t, '0.0.0.0', base);
+});
+
+test('with the first ports taken the sound goes to the next block of ten', async t => {
+  const base = await freeSoundPort();
+  const blocker = await bindUdp('0.0.0.0', base + 2);
+  t.after(() => blocker.close());
+  const f = await fixture(t, { soundPort: base });
+  assert.equal(f.m.soundPort, base + 10);
+  const { slot } = await live(t, f, { name: 'Ann' });
+  f.m.sound('127.0.0.1', 6001);
+  const mine = await udp(t);
+  await sendTo(mine, base + 10, rtp(1));
+  await until(() => f.sounds().length === 1);
+  assert.equal(f.sounds()[0]!.slot, slot);
+  await udp(t, '0.0.0.0', base);
+  await udp(t, '0.0.0.0', base + 1);
 });
 
 test('onPicture comes once, after the first settings packet and not before', async t => {

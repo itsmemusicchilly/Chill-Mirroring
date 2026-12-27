@@ -13,7 +13,7 @@ Shows the screens of your phones and tablets on your computer, several at once, 
 **Computer (Ubuntu or Debian)**
 
 ```bash
-sudo apt install ./chill-mirroring_1.5.1_amd64.deb
+sudo apt install ./chill-mirroring_1.5.2_amd64.deb
 ```
 
 **iPhone and iPad** need nothing installed.
