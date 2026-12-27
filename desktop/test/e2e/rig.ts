@@ -27,6 +27,7 @@ export async function reservePort(port: number) {
 
 export type Fixture = {
   port: number;
+  mirroring360Port: number;
   launch(port?: number, extraArgs?: string[], env?: Record<string, string>): Promise<Page>;
   app(): ElectronApplication;
   closeApp(): Promise<void>;
@@ -41,6 +42,7 @@ export const test = base.extend<{ rig: Fixture }>({
     // One port per worker, below the range the system hands out, so nothing else can take it in between.
     const port = 27200 + info.parallelIndex;
     const airplayPort = 27400 + 100 * info.parallelIndex;
+    const mirroring360Port = 27600 + info.parallelIndex;
     let app: ElectronApplication | undefined;
     const phones: FakePhone[] = [];
     async function closeApp() {
@@ -52,11 +54,12 @@ export const test = base.extend<{ rig: Fixture }>({
     try {
       await use({
         port,
+        mirroring360Port,
         async launch(override = port, extraArgs = [], extraEnv = {}) {
           app = await _electron.launch({
             cwd: desktop,
             args: ['.', `--user-data-dir=${dir}`, '--mute-audio', ...extraArgs],
-            env: { ...process.env, CHILL_PORT: String(override), CHILL_UXPLAY: fakeUxplay, CHILL_AIRPLAY_PORT: String(airplayPort), ...extraEnv },
+            env: { ...process.env, CHILL_PORT: String(override), CHILL_UXPLAY: fakeUxplay, CHILL_AIRPLAY_PORT: String(airplayPort), CHILL_MIRRORING360_PORT: String(mirroring360Port), ...extraEnv },
           });
           const page = await app.firstWindow();
           await page.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/dist/index.html'));

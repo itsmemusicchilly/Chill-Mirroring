@@ -13,6 +13,8 @@ import type { Settings } from './settings.ts';
 import { isTrusted, issueToken } from './trust.ts';
 import { startAirplay } from './airplay.ts';
 import type { Airplay, AirplayEvent } from './airplay.ts';
+import { startMirroring360 } from './mirroring360.ts';
+import type { Mirroring360 } from './mirroring360.ts';
 
 type Event = ServerEvent | AirplayEvent | { kind: 'problem'; text: string };
 const pagePath = join(__dirname, 'index.html');
@@ -33,6 +35,7 @@ let window: BrowserWindow | undefined;
 const popouts = new Set<BrowserWindow>();
 let server: PhoneServer | undefined;
 let airplay: Airplay | undefined;
+let mirroring360: Mirroring360 | undefined;
 let closing = false;
 let stopAnnouncement: (() => void) | undefined;
 let ready = false;
@@ -131,13 +134,17 @@ async function start() {
     for (const item of pending.splice(0)) publish(item);
   });
   ipcMain.on('chill:accept', (event, connId: unknown) => {
-    if (validSender(event) && id(connId)) server?.accept(connId);
+    if (!validSender(event) || !id(connId)) return;
+    server?.accept(connId);
+    mirroring360?.accept(connId);
   });
   ipcMain.on('chill:decline', (event, connId: unknown) => {
-    if (validSender(event) && id(connId)) server?.decline(connId);
+    if (!validSender(event) || !id(connId)) return;
+    server?.decline(connId);
+    mirroring360?.decline(connId);
   });
   ipcMain.on('chill:disconnect', (event, deviceId: unknown) => {
-    if (validSender(event) && id(deviceId) && !airplay?.disconnect(deviceId)) server?.disconnect(deviceId);
+    if (validSender(event) && id(deviceId) && !airplay?.disconnect(deviceId) && !mirroring360?.disconnect(deviceId)) server?.disconnect(deviceId);
   });
   ipcMain.on('chill:send', (event, deviceId: unknown, value: unknown) => {
     if (!validSender(event) || !id(deviceId)) return;
@@ -145,6 +152,7 @@ async function start() {
     if (message) {
       server?.send(deviceId, message);
       airplay?.send(deviceId, message);
+      mirroring360?.send(deviceId, message);
     }
   });
   ipcMain.handle('chill:getState', event => {
@@ -184,6 +192,14 @@ async function start() {
       ? `Port ${port} is already in use. Close the other app using it and restart.`
       : String(error));
   }
+  const mirroringPort = Number(process.env.CHILL_MIRRORING360_PORT ?? 7100);
+  try {
+    mirroring360 = await startMirroring360({ port: mirroringPort, onEvent: publish });
+  } catch (error) {
+    problem((error as NodeJS.ErrnoException).code === 'EADDRINUSE'
+      ? `Mirroring360 can't connect: port ${mirroringPort} is already in use.`
+      : String(error));
+  }
   airplay = startAirplay({
     program: process.env.CHILL_UXPLAY ?? (app.isPackaged
       ? join(process.resourcesPath, 'uxplay', 'uxplay') : join(__dirname, '..', 'uxplay', 'out', 'uxplay')),
@@ -200,13 +216,14 @@ else {
     stopAnnouncement?.();
     stopAnnouncement = undefined;
     if (closing) { event.preventDefault(); return; }
-    if (!server && !airplay) return;
+    if (!server && !airplay && !mirroring360) return;
     event.preventDefault();
     closing = true;
-    void Promise.allSettled([server?.close(), airplay?.close()]).then(results => {
+    void Promise.allSettled([server?.close(), airplay?.close(), mirroring360?.close()]).then(results => {
       for (const result of results) if (result.status === 'rejected') console.error(result.reason);
       server = undefined;
       airplay = undefined;
+      mirroring360 = undefined;
       closing = false;
       app.quit();
     });

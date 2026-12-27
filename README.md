@@ -13,7 +13,7 @@ Shows the screens of your phones and tablets on your computer, several at once, 
 **Computer (Ubuntu or Debian)**
 
 ```bash
-sudo apt install ./chill-mirroring_1.1.0_amd64.deb
+sudo apt install ./chill-mirroring_1.2.0_amd64.deb
 ```
 
 **iPhone and iPad** need nothing installed.
@@ -56,6 +56,12 @@ sudo ufw allow from 192.168.1.0/24 to any port 47110:47199 proto tcp comment 'Ch
 sudo ufw allow from 192.168.1.0/24 to any port 47110:47199 proto udp comment 'Chill Mirroring iPhone'
 ```
 
+Only if you want to use the Mirroring360 app on an Android phone:
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 7100 proto tcp comment 'Chill Mirroring Mirroring360'
+```
+
 To undo any of them, run the same command with `delete` after `ufw`.
 
 ## Share a screen
@@ -68,6 +74,13 @@ To undo any of them, run the same command with `delete` after `ufw`.
 4. On the computer, click **Accept**. You only do this the first time for each phone.
 
 To stop, tap **Stop** on the phone (in the app or its notification), or click **X** on the computer.
+
+**From Android with Mirroring360 Sender**, if you'd rather use that app than ours
+
+1. Open Chill Mirroring on the computer, then Mirroring360 on the phone. Tap **Chill Mirroring** in its list and allow screen sharing.
+2. On the computer, click **Accept** within two minutes. This is asked every time.
+
+There is no sound this way, and the picture is less sharp than with our own app.
 
 **From an iPhone or iPad**
 
@@ -91,6 +104,7 @@ On the computer you can:
 - Some apps don't allow their sound to be shared, and protected video shows black. Android decides this.
 - On iPhone and iPad, some video apps switch to sending only their video, or nothing, when mirroring. Protected video shows black.
 - Android asks for permission every time you start sharing.
+- Mirroring360 sends its picture over your Wi-Fi without encryption. Our own app encrypts it.
 - Swiping the phone app away doesn't stop sharing, because the notification still has **Stop**. If you turned its notifications off, swiping it away does stop sharing.
 - Guest and office Wi-Fi often stop devices from seeing each other. Use a home network or a hotspot.
 - If the computer changes network while the app is open, close and reopen the app.
@@ -106,6 +120,8 @@ On the computer you can:
 | The iPhone finds it but can't connect | Add the two iPhone firewall rules above |
 | "Computer changed" | Choose **Forget** only if you reset or reinstalled that computer |
 | "Port 47100 is already in use" | Close the other copy of the app |
+| Mirroring360 says it can't connect | Click **Accept** on the computer, and add the firewall rule for port 7100 above |
+| "Mirroring360 can't connect: port 7100 is already in use" | Close the other program that receives screens, such as a separate UxPlay, then reopen the app |
 
 ## Build it yourself
 
