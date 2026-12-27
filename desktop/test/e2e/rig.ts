@@ -26,7 +26,7 @@ export async function reservePort(port: number) {
 
 export type Fixture = {
   port: number;
-  launch(port?: number): Promise<Page>;
+  launch(port?: number, extraArgs?: string[]): Promise<Page>;
   app(): ElectronApplication;
   closeApp(): Promise<void>;
   phones(count: number, audio?: boolean, names?: string[], audioTrack?: boolean): Promise<FakePhone[]>;
@@ -48,10 +48,10 @@ export const test = base.extend<{ rig: Fixture }>({
     try {
       await use({
         port,
-        async launch(override = port) {
+        async launch(override = port, extraArgs = []) {
           app = await _electron.launch({
             cwd: desktop,
-            args: ['.', `--user-data-dir=${dir}`, '--mute-audio'],
+            args: ['.', `--user-data-dir=${dir}`, '--mute-audio', ...extraArgs],
             env: { ...process.env, CHILL_PORT: String(override) },
           });
           const page = await app.firstWindow();

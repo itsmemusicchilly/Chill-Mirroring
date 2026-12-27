@@ -84,6 +84,8 @@ async function start() {
   }
   persist(settings);
 
+  // Otherwise Electron downloads a dictionary from Google; turning the spell checker off doesn't stop that.
+  session.defaultSession.setSpellCheckerLanguages([]);
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {

@@ -1,6 +1,8 @@
 import { networkInterfaces } from 'node:os';
 import type { FakePhone } from '../fake-phone.ts';
 import { accept, add, expect, layout, order, playing, rememberVideos, request, reservePort, sameVideos, test, tile, tiles } from './rig.ts';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 test('an empty grid shows the Android steps and this computer\'s address', async ({ rig }) => {
   const page = await rig.launch();
@@ -238,4 +240,19 @@ test('a phone name containing HTML is displayed literally', async ({ rig }) => {
   await accept(page, phone!);
   await expect(tile(page, phone!).locator('.name')).toHaveText(name);
   expect(await page.title()).toBe(title);
+});
+
+test('the app contacts nothing on the internet', async ({ rig }) => {
+  const contacted: string[] = [];
+  const proxy = createServer((request, response) => { contacted.push(request.url ?? ''); response.writeHead(502).end(); });
+  proxy.on('connect', (request, socket) => { contacted.push(request.url ?? ''); socket.destroy(); });
+  await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  try {
+    const page = await rig.launch(undefined, [`--proxy-server=127.0.0.1:${(proxy.address() as AddressInfo).port}`]);
+    await page.waitForTimeout(4000);
+    expect(contacted).toEqual([]);
+  } finally {
+    proxy.closeAllConnections();
+    proxy.close();
+  }
 });
