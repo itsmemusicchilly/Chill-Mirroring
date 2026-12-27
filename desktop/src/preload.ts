@@ -6,7 +6,7 @@ import type { LayoutName } from './shared/layout.ts';
 
 type State = { layout: LayoutName; view: 'grid' | 'windows'; order: string[] };
 export type Chill = {
-  onEvent(cb: (e: ServerEvent | AirplayEvent | { kind: 'problem'; text: string }) => void): void;
+  onEvent(cb: (e: ServerEvent | AirplayEvent | { kind: 'problem'; text: string } | { kind: 'full-screen'; on: boolean }) => void): void;
   accept(connId: string): void;
   decline(connId: string): void;
   send(deviceId: string, m: ComputerMessage): void;

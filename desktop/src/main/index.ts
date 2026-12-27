@@ -16,7 +16,7 @@ import type { Airplay, AirplayEvent } from './airplay.ts';
 import { startMirroring360 } from './mirroring360.ts';
 import type { Mirroring360 } from './mirroring360.ts';
 
-type Event = ServerEvent | AirplayEvent | { kind: 'problem'; text: string };
+type Event = ServerEvent | AirplayEvent | { kind: 'problem'; text: string } | { kind: 'full-screen'; on: boolean };
 const pagePath = join(__dirname, 'index.html');
 const pageUrl = pathToFileURL(pagePath).href;
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -70,6 +70,13 @@ function signal(value: unknown): ComputerMessage | undefined {
     if (Buffer.byteLength(JSON.stringify(message)) <= MAX_MESSAGE_BYTES) return message;
   }
 }
+function fullScreenKey(target: BrowserWindow) {
+  target.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.key !== 'F11' || input.isAutoRepeat) return;
+    event.preventDefault();
+    target.setFullScreen(!target.isFullScreen());
+  });
+}
 function focusWindow() {
   if (!window || window.isDestroyed()) return;
   if (window.isMinimized()) window.restore();
@@ -116,6 +123,9 @@ async function start() {
     webPreferences: { ...secureWebPreferences, preload: join(__dirname, 'preload.cjs') },
   });
   const contents = window.webContents;
+  fullScreenKey(window);
+  window.on('enter-full-screen', () => publish({ kind: 'full-screen', on: true }));
+  window.on('leave-full-screen', () => publish({ kind: 'full-screen', on: false }));
   contents.on('will-navigate', event => event.preventDefault());
   contents.on('will-frame-navigate', event => event.preventDefault());
   contents.setWindowOpenHandler(({ url }) => url === 'about:blank'
@@ -127,6 +137,7 @@ async function start() {
     : { action: 'deny' });
   contents.on('did-create-window', popout => {
     popout.removeMenu();
+    fullScreenKey(popout);
     popout.webContents.on('will-navigate', event => event.preventDefault());
     popout.webContents.on('will-frame-navigate', event => event.preventDefault());
     popout.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

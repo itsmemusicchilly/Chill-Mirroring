@@ -177,3 +177,35 @@ test('closing the main window closes everything', async ({ rig }) => {
   });
   await closed;
 });
+
+test('F11 switches full screen on and off, for the main window and for a phone in its own', async ({ rig }) => {
+  const page = await rig.launch();
+  const app = rig.app();
+  const [a, b] = await add(page, rig, 2);
+  const full = (title: string) => app.evaluate(({ BrowserWindow }, title) =>
+    BrowserWindow.getAllWindows().find(window => window.getTitle() === title)!.isFullScreen(), title);
+  // Playwright's own keyboard skips the step where the app listens for the key.
+  const f11 = (title: string) => app.evaluate(({ BrowserWindow }, title) => {
+    const { webContents } = BrowserWindow.getAllWindows().find(window => window.getTitle() === title)!;
+    webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F11' });
+    webContents.sendInputEvent({ type: 'keyUp', keyCode: 'F11' });
+  }, title);
+  const bar = page.locator('.topbar');
+
+  await f11('Chill Mirroring');
+  await expect.poll(() => full('Chill Mirroring')).toBe(true);
+  await expect(bar).toBeHidden();
+  await expect(tile(page, a!)).toBeVisible();
+  await f11('Chill Mirroring');
+  await expect.poll(() => full('Chill Mirroring')).toBe(false);
+  await expect(bar).toBeVisible();
+
+  await tile(page, b!).hover();
+  await tile(page, b!).getByRole('button', { name: `Pop out ${b!.name}` }).click();
+  await windowOf(app, b!);
+  await f11(titleOf(b!));
+  await expect.poll(() => full(titleOf(b!))).toBe(true);
+  expect(await full('Chill Mirroring')).toBe(false);
+  await f11(titleOf(b!));
+  await expect.poll(() => full(titleOf(b!))).toBe(false);
+});

@@ -390,6 +390,9 @@ function handle(e: PageEvent): void {
       problemEl.hidden = false;
       break;
     }
+    case 'full-screen':
+      document.querySelector<HTMLElement>('.topbar')!.hidden = e.on;
+      break;
     case 'request':
       addRequest(e.connId, e.name);
       break;
