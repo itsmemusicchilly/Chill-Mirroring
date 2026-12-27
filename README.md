@@ -5,7 +5,7 @@
 Shows the screens of your phones and tablets on your computer, several at once, with or without their sound. They connect straight to your computer over your own Wi-Fi: no account, no cable, no ADB, no server in between. Android uses a small app; iPhone and iPad use their own Screen Mirroring button.
 
 - **Works now:** Linux computer, Android 10 or newer. Tested so far on one real phone (Infinix NOTE 40), an Android 14 emulator, and with nine simulated phones for 10 minutes.
-- **New:** iPhone and iPad. Works with a real iPad (2026-12-27), with an Android phone connected at the same time. Not yet tried with a real iPhone.
+- **New:** iPhone and iPad. Works with two real iPads and an Android phone sharing at the same time (2026-12-27). Not yet tried with a real iPhone.
 - **Not yet:** Windows and Mac.
 
 ## Install

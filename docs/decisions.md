@@ -57,4 +57,4 @@ Things the design left open or that testing showed. Each line says what was deci
 
 ## Not tested yet
 
-A real iPhone, and two real iPhones or iPads at once (one real iPad works, code included); how sound, rotation and reconnecting feel on a real phone or iPad (the picture and its delay were measured on an Infinix NOTE 40), video over Tailscale, and protected apps.
+A real iPhone (two real iPads at once work, codes included); how sound, rotation and reconnecting feel on a real phone or iPad (the picture and its delay were measured on an Infinix NOTE 40), video over Tailscale, and protected apps.
