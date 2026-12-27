@@ -43,7 +43,7 @@ type Line = Awaited<ReturnType<typeof dial>>;
 async function dial(port: number) {
   const socket = connect(port, '127.0.0.1');
   let got = Buffer.alloc(0), over = false, n = 0;
-  socket.on('data', data => { got = Buffer.concat([got, data]); });
+  socket.on('data', (data: Buffer) => { got = Buffer.concat([got, data]); });
   socket.on('close', () => { over = true; });
   socket.on('error', () => {});
   return {
