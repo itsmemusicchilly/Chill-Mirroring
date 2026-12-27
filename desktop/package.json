@@ -5,7 +5,10 @@
   "main": "dist/main.cjs",
   "scripts": {
     "test": "node --test \"test/*.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build": "node build.mjs",
+    "start": "npm run build && electron .",
+    "e2e": "npm run build && playwright test"
   },
   "dependencies": {
     "ws": "8.23.4",

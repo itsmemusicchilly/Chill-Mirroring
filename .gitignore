@@ -9,3 +9,4 @@ test-results/
 .agent-logs/
 proofs/*/node_modules/
 proofs/*/app/build/
+desktop/test-results/

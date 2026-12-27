@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chill Mirroring</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Chill Mirroring</h1>
+    <div class="segmented" role="group" aria-label="View mode">
+      <button type="button" id="view-grid" aria-label="Grid view" aria-pressed="true">Grid</button>
+      <button type="button" id="view-windows" aria-label="Windows view" aria-pressed="false">Windows</button>
+    </div>
+    <div class="layout-wrap">
+      <button type="button" id="layout-button" class="control" aria-label="Choose grid layout" aria-haspopup="menu" aria-expanded="false">
+        <span id="layout-icon"></span><span id="layout-label">Layout: Standard</span><span id="layout-chevron"></span>
+      </button>
+      <div id="layout-menu" role="menu" aria-label="Grid layout" hidden></div>
+    </div>
+    <button type="button" id="add-button" class="control add" aria-label="Add phone">
+      <span id="add-icon"></span>Add phone
+    </button>
+  </header>
+
+  <div id="problem" role="alert" hidden></div>
+  <div id="requests" hidden><div class="more" hidden></div></div>
+
+  <main id="grid" data-layout="standard" hidden></main>
+  <div id="empty" class="setup" hidden></div>
+
+  <dialog id="add-phone" aria-label="Add a phone">
+    <div class="panel">
+      <button type="button" class="icon-button close" aria-label="Close"></button>
+      <div class="setup"></div>
+    </div>
+  </dialog>
+
+  <template id="setup">
+    <h2>Add a phone</h2>
+    <p><strong>Android:</strong> Install the app from its APK, open it, and pick this computer.<span class="type-address"> Or type <span class="addresses"></span>.</span></p>
+    <button type="button" class="control forget">Forget all phones</button>
+  </template>
+</body>
+</html>
