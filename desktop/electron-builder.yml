@@ -7,15 +7,38 @@ files: [dist, package.json]
 directories:
   output: build
   buildResources: assets
+extraResources:
+  - from: uxplay/out
+    to: uxplay
+win:
+  target:
+    - target: nsis
+      arch: x64
+  icon: assets/icon.png
+nsis:
+  artifactName: chill-mirroring-setup_${version}.exe
+  perMachine: false
+  oneClick: true
+  allowElevation: false
+mac:
+  target: dmg
+  icon: assets/icon.png
+  artifactName: chill-mirroring_${version}_${arch}.dmg
+  identity: "-"
+  hardenedRuntime: false
+  minimumSystemVersion: "12.0"
+  extendInfo:
+    NSLocalNetworkUsageDescription: "Phones and tablets on your network connect to this computer to show their screens."
+    NSBonjourServices:
+      - _chillmirroring._tcp
+      - _airplay._tcp
+      - _raop._tcp
 linux:
   target: deb
   icon: assets/icon.png
   category: AudioVideo
   executableName: chill-mirroring
   syncDesktopName: true
-  extraResources:
-    - from: uxplay/out
-      to: uxplay
   maintainer: Chill Mirroring <none@localhost>
 deb:
   artifactName: chill-mirroring_${version}_${arch}.deb

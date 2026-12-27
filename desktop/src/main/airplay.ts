@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { cleanName } from '../shared/protocol.ts';
 import type { ComputerMessage, PhoneMessage } from '../shared/protocol.ts';
@@ -38,6 +38,7 @@ type Copy = {
   code?: string; codeTimer?: ReturnType<typeof setTimeout>;
   killTimer?: ReturnType<typeof setTimeout>;
   pictureEnded?: boolean;
+  forceKilled?: boolean;
   done: Promise<void>;
 };
 
@@ -97,9 +98,13 @@ export function startAirplay(o: {
     o.onEvent({ kind: 'slot-gone', slot: copy.slot });
     const child = copy.child;
     if (child && child.exitCode === null && child.signalCode === null && child.pid) {
-      child.kill('SIGTERM');
+      child.stdin?.end();
+      if (process.platform !== 'win32') child.kill('SIGTERM');
       copy.killTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        if (child.exitCode === null && child.signalCode === null) {
+          copy.forceKilled = true;
+          child.kill('SIGKILL');
+        }
       }, 2000);
     }
   }
@@ -192,21 +197,33 @@ export function startAirplay(o: {
       if (copy.state === 'ended') return;
       const hardware = '02:' + [...hash(`${o.computerId}/0`).subarray(0, 5)].map(byte => byte.toString(16).padStart(2, '0')).join(':');
       const started = Date.now();
+      const env = { ...process.env, UXPLAYRC: process.platform === 'win32' ? 'NUL' : '/dev/null', CHILL_STDIN: '1' };
+      const plugins = join(dirname(o.program), 'gstreamer-1.0');
+      if (statSync(plugins, { throwIfNoEntry: false })?.isDirectory()) {
+        Object.assign(env, {
+          GST_PLUGIN_SYSTEM_PATH_1_0: plugins, GST_PLUGIN_PATH_1_0: '',
+          GST_REGISTRY_1_0: join(dir, 'registry.bin'),
+        });
+        const scanner = join(dirname(o.program), process.platform === 'win32' ? 'gst-plugin-scanner.exe' : 'gst-plugin-scanner');
+        if (existsSync(scanner)) Object.assign(env, { GST_PLUGIN_SCANNER_1_0: scanner });
+      }
       const child = spawn(o.program, [
         '-n', name, '-nh', '-p', String(o.port + 10 * copy.n), '-m', hardware,
         '-key', join(dir, '0.key'), ...(open ? [] : ['-pin', '-reg', join(dir, '0.clients')]),
         '-s', '1600x1600@60', '-fps', '30', '-vs', 'fakesink', '-as', 'fakesink',
         '-vrtp', `config-interval=-1 pt=96 aggregate-mode=zero-latency ! rtpstreampay ! tcpclientsink host=127.0.0.1 port=${copy.bridge.picturePort} sync=false`,
         '-artp', `pt=96 ! rtpL16depay ! audioconvert ! audioresample ! opusenc frame-size=10 ! rtpopuspay pt=111 ! rtpstreampay ! tcpclientsink host=127.0.0.1 port=${copy.bridge.soundPort} sync=false`,
-      ], { env: { ...process.env, UXPLAYRC: '/dev/null' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      ], { env, stdio: ['pipe', 'pipe', 'pipe'] });
       copy.child = child;
+      child.stdin.on('error', () => {});
       let spawnError: NodeJS.ErrnoException | undefined;
       let unexpectedExit = false;
       let quickExit = false;
       child.on('error', error => { spawnError = error; unexpectedExit = copy.state !== 'ended'; });
       child.once('exit', (code, signal) => {
         // An unexpected crash can close its picture socket before Node reports the exit.
-        const crashed = (code !== null && code !== 0) || (signal !== null && signal !== 'SIGTERM' && signal !== 'SIGKILL');
+        const crashed = !copy.forceKilled && ((code !== null && code !== 0) ||
+          (signal !== null && signal !== 'SIGTERM' && signal !== 'SIGKILL'));
         unexpectedExit = copy.state !== 'ended' || (copy.pictureEnded === true && crashed);
         quickExit = Date.now() - started < quickExitMs;
         end(copy);

@@ -1,0 +1,12 @@
+app
+libav
+playback
+autodetect
+videoparsersbad
+coreelements
+audioconvert
+audioresample
+volume
+rtp
+tcp
+opus

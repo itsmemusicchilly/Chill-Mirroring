@@ -12,7 +12,9 @@
     "build": "node build.mjs",
     "start": "npm run build && electron .",
     "e2e": "npm run build && playwright test",
-    "dist": "npm run build && electron-builder --linux deb --publish never"
+    "dist": "npm run build && electron-builder --linux deb --publish never",
+    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "npm run build && electron-builder --mac dmg --publish never"
   },
   "dependencies": {
     "bonjour-service": "1.4.4",

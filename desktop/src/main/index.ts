@@ -225,7 +225,7 @@ async function start() {
   }
   airplay = startAirplay({
     program: process.env.CHILL_UXPLAY ?? (app.isPackaged
-      ? join(process.resourcesPath, 'uxplay', 'uxplay') : join(__dirname, '..', 'uxplay', 'out', 'uxplay')),
+      ? join(process.resourcesPath, 'uxplay', process.platform === 'win32' ? 'uxplay.exe' : 'uxplay') : join(__dirname, '..', 'uxplay', 'out', process.platform === 'win32' ? 'uxplay.exe' : 'uxplay')),
     dir, computerId: settings.computerId, port: Number(process.env.CHILL_AIRPLAY_PORT ?? 47110), onEvent: publish, open: settings.autoAccept,
   });
   if (!window.isDestroyed()) await window.loadFile(pagePath);

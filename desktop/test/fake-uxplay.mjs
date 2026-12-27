@@ -10,7 +10,7 @@ const args = process.argv.slice(2);
 const arg = name => args[args.indexOf(name) + 1];
 const history = join(dirname(arg('-key')), 'history.jsonl');
 function record(event) {
-  appendFileSync(history, JSON.stringify({ event, pid: process.pid, args }) + '\n');
+  appendFileSync(history, JSON.stringify({ event, pid: process.pid, args, env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('GST_') || key === 'CHILL_STDIN')) }) + '\n');
 }
 record('start');
 process.on('exit', () => record('exit'));
@@ -110,6 +110,10 @@ server.on('error', error => {
   void finish(1);
 });
 process.on('SIGTERM', () => void finish(0));
+if (process.env.CHILL_STDIN === '1') {
+  process.stdin.on('end', () => void finish(0));
+  process.stdin.resume();
+}
 await openPicture();
 for (const flag of ['-key', '-reg']) if (args.includes(flag) && !existsSync(arg(flag))) writeFileSync(arg(flag), '');
-server.listen(Number(arg('-p')), '127.0.0.1', () => console.log('Initialized server socket(s)'));
+server.listen(Number(arg('-p')), '127.0.0.1', () => process.stdout.write('Initialized server socket(s)\r\n'));

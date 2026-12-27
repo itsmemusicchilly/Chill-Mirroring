@@ -1,5 +1,7 @@
 // Talks to the real UxPlay the way a device does. Runs once uxplay/build.sh has built it.
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { createCipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
@@ -211,4 +213,78 @@ test('a wrong code is refused', { skip }, async t => {
   assert.equal(await typeCode(first, code === '1234' ? '4321' : '1234', stranger.key), 470);
   assert.equal(await stranger.verified(first), false);
   assert.equal((await first.ask('SETUP', 'rtsp://x/1', start)).code, 401);
+});
+
+test('stdin EOF stops UxPlay and withdraws its advertisement', { skip }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'chill-eof-'));
+  const mdns = createRequire(import.meta.url)('multicast-dns')();
+  const name = 'Chill EOF ' + process.pid;
+  const records: { name: string; ttl: number; type: string; data: string }[] = [];
+  mdns.on('response', (packet: { answers: typeof records }) => records.push(...packet.answers));
+  t.after(() => { mdns.destroy(); rmSync(dir, { recursive: true, force: true }); });
+  const args = ['-n', name, '-nh', '-p', '27240', '-m', '02:11:22:33:44:67',
+    '-key', join(dir, 'key'), '-vs', '0', '-as', '0'];
+  const child = spawn(program, args, { env: { ...process.env, UXPLAYRC: '/dev/null', CHILL_STDIN: '1' } });
+  t.after(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
+  const exited = once(child, 'exit');
+  const advertised = (ttl: boolean) => records.some(r => r.type === 'PTR' && r.name === '_airplay._tcp.local' &&
+    r.data.includes(name) && (r.ttl > 0) === ttl);
+  for (let n = 0; n < 50 && !advertised(true); n++) {
+    mdns.query('_airplay._tcp.local', 'PTR');
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.ok(advertised(true), 'advertised');
+  child.stdin.end();
+  for (let n = 0; n < 40 && child.exitCode === null; n++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(child.exitCode, 0);
+  assert.deepEqual(await exited, [0, null]);
+  for (let n = 0; n < 20 && !advertised(false); n++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.ok(advertised(false), 'goodbye');
+});
+
+test('without CHILL_STDIN closing stdin leaves UxPlay running', { skip }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'chill-no-eof-'));
+  const child = spawn(program, ['-n', 'Chill No EOF', '-nh', '-p', '27230', '-key', join(dir, 'key'), '-vs', '0', '-as', '0'],
+    { env: { ...process.env, UXPLAYRC: '/dev/null', CHILL_STDIN: '' } });
+  t.after(async () => { if (child.exitCode === null) { const exited = once(child, 'exit'); child.kill(); await exited; } rmSync(dir, { recursive: true, force: true }); });
+  child.stdin.end();
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  for (let n = 0; n < 50 && !output.includes('Initialized server socket'); n++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.match(output, /Initialized server socket/);
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.equal(child.exitCode, null);
+  const c = await dial(27231);
+  c.close();
+});
+
+test('SIGKILL of the parent ends UxPlay', { skip: skip || (process.platform !== 'linux' && 'requires Linux /proc') }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'chill-parent-'));
+  const parent = spawn(process.execPath, ['-e', `
+    const child = require('node:child_process').spawn(process.argv[1], ['-n', 'Chill Parent', '-nh', '-p', '27220',
+      '-key', process.argv[2], '-vs', '0', '-as', '0'], { stdio: ['pipe', 'inherit', 'inherit'],
+      env: { ...process.env, UXPLAYRC: '/dev/null', CHILL_STDIN: '1' } });
+    console.log('PID=' + child.pid);
+  `, program, join(dir, 'key')]);
+  let output = '';
+  parent.stdout.on('data', chunk => { output += chunk; });
+  t.after(() => {
+    if (parent.exitCode === null && parent.signalCode === null) parent.kill('SIGKILL');
+    const pid = Number(/PID=(\d+)/.exec(output)?.[1]);
+    if (pid && alive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    rmSync(dir, { recursive: true, force: true });
+  });
+  for (let n = 0; n < 50 && !output.includes('Initialized server socket'); n++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.match(output, /Initialized server socket/);
+  const pid = Number(/PID=(\d+)/.exec(output)?.[1]);
+  assert.ok(pid);
+  const exited = once(parent, 'exit');
+  parent.kill('SIGKILL');
+  await exited;
+  function alive(pid: number) {
+    try { return !/^\d+ \(.*\) Z /.test(readFileSync('/proc/' + pid + '/stat', 'utf8')); }
+    catch { return false; }
+  }
+  for (let n = 0; n < 50 && alive(pid); n++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(alive(pid), false);
 });

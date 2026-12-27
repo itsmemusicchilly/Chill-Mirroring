@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync, mkdirSync, copyFileSync, chmodSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -113,7 +113,7 @@ async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 
   function history() {
     const file = join(dir, 'airplay', 'history.jsonl');
     return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line) as {
-      event: 'start' | 'live' | 'exit'; pid: number; args: string[];
+      event: 'start' | 'live' | 'exit'; pid: number; args: string[]; env: Record<string, string>;
     }) : [];
   }
   function oneSpare() {
@@ -457,4 +457,31 @@ test('closing leaves nothing running', async t => {
     try { await assert.rejects(once(client, 'connect'), { code: 'ECONNREFUSED' }); }
     finally { client.destroy(); }
   }
+});
+
+test('bundled GStreamer paths are set only when the plugin folder exists', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'chill-bundle-'));
+  const program = join(dir, 'uxplay');
+  copyFileSync(fake, program);
+  chmodSync(program, 0o755);
+  const f = await fixture(t, program);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await f.spare();
+  const env = f.history()[0]!.env;
+  assert.equal(env.CHILL_STDIN, '1');
+  for (const key of ['GST_PLUGIN_SYSTEM_PATH_1_0', 'GST_PLUGIN_PATH_1_0', 'GST_REGISTRY_1_0', 'GST_PLUGIN_SCANNER_1_0']) {
+    assert.equal(env[key], process.env[key]);
+  }
+  mkdirSync(join(dir, 'gstreamer-1.0'));
+  f.airplay.setOpen(true);
+  await f.spare(2);
+  const bundled = f.history().filter(e => e.event === 'start').at(-1)!.env;
+  assert.equal(bundled.GST_PLUGIN_SYSTEM_PATH_1_0, join(dir, 'gstreamer-1.0'));
+  assert.equal(bundled.GST_PLUGIN_PATH_1_0, '');
+  assert.equal(bundled.GST_REGISTRY_1_0, join(f.dir, 'airplay', 'registry.bin'));
+  assert.equal(bundled.GST_PLUGIN_SCANNER_1_0, process.env.GST_PLUGIN_SCANNER_1_0);
+  writeFileSync(join(dir, 'gst-plugin-scanner'), '');
+  f.airplay.setOpen(false);
+  await f.spare(3);
+  assert.equal(f.history().filter(e => e.event === 'start').at(-1)!.env.GST_PLUGIN_SCANNER_1_0, join(dir, 'gst-plugin-scanner'));
 });
