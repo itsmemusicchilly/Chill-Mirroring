@@ -1,0 +1,145 @@
+diff --git a/lib/pairing.c b/lib/pairing.c
+index c83200e..372d22e 100644
+--- a/lib/pairing.c
++++ b/lib/pairing.c
+@@ -158,6 +158,21 @@ pairing_session_check_handshake_status(pairing_session_t *session)
+     }
+ }
+ 
++/* Chill Mirroring: the next two let raop_handlers.h refuse devices that never entered the code. */
++bool
++pairing_session_is_verified(pairing_session_t *session)
++{
++    assert(session);
++    return session->status == STATUS_FINISHED;
++}
++
++bool
++pairing_session_entered_pin(pairing_session_t *session, const unsigned char ed_key[ED25519_KEY_SIZE])
++{
++    assert(session);
++    return session->pair_setup && !memcmp(session->client_pk, ed_key, ED25519_KEY_SIZE);
++}
++
+ int
+ pairing_session_handshake(pairing_session_t *session, const unsigned char ecdh_key[X25519_KEY_SIZE],
+                           const unsigned char ed_key[ED25519_KEY_SIZE])
+diff --git a/lib/pairing.h b/lib/pairing.h
+index cdb1374..6a4347b 100644
+--- a/lib/pairing.h
++++ b/lib/pairing.h
+@@ -42,6 +42,8 @@ void pairing_get_public_key(pairing_t *pairing, unsigned char public_key[ED25519
+ pairing_session_t *pairing_session_init(pairing_t *pairing);
+ void pairing_session_set_setup_status(pairing_session_t *session);
+ int pairing_session_check_handshake_status(pairing_session_t *session);
++bool pairing_session_is_verified(pairing_session_t *session);
++bool pairing_session_entered_pin(pairing_session_t *session, const unsigned char ed_key[ED25519_KEY_SIZE]);
+ int pairing_session_handshake(pairing_session_t *session, const unsigned char ecdh_key[X25519_KEY_SIZE],
+                               const unsigned char ed_key[ED25519_KEY_SIZE]);
+ int pairing_session_get_public_key(pairing_session_t *session, unsigned char ecdh_key[X25519_KEY_SIZE]);
+diff --git a/lib/raop_handlers.h b/lib/raop_handlers.h
+index 5037e68..686be51 100644
+--- a/lib/raop_handlers.h
++++ b/lib/raop_handlers.h
+@@ -446,6 +446,12 @@ raop_handler_pairsetup(raop_conn_t *conn,
+     //const char *data;
+     int datalen = 0;
+ 
++    /* Chill Mirroring: this pairing needs no code */
++    if (raop->use_pin) {
++        http_response_init(response, "RTSP/1.0", 470, "Client Authentication Failure");
++        return;
++    }
++
+     //data =
+     http_request_get_data(request, &datalen);
+     if (datalen != 32) {
+@@ -470,11 +476,9 @@ raop_handler_pairverify(raop_conn_t *conn,
+                         char **response_data, int *response_datalen)
+ {
+     raop_t *raop = conn->raop;
+-    bool register_check = false;  
+     if (pairing_session_check_handshake_status(conn->session)) {
+         if (raop->use_pin) {
+             pairing_session_set_setup_status(conn->session);
+-            register_check = true;
+         } else {
+             return;
+         }
+@@ -495,6 +499,16 @@ raop_handler_pairverify(raop_conn_t *conn,
+             logger_log(raop->logger, LOGGER_ERR, "Invalid pair-verify data");
+             return;
+         }
++        /* Chill Mirroring: checked on every request and before the handshake, so asking twice doesn't help */
++        if (raop->use_pin && !pairing_session_entered_pin(conn->session, data + 4 + X25519_KEY_SIZE)) {
++            char *pk64 = NULL;
++            ed25519_pk_to_base64(data + 4 + X25519_KEY_SIZE, &pk64);
++            bool registered_client = raop->callbacks.check_register && raop->callbacks.check_register(raop->callbacks.cls, pk64);
++            free (pk64);
++            if (!registered_client) {
++                return;
++            }
++        }
+         /* We can fall through these errors, the result will just be garbage... */
+         if (pairing_session_handshake(conn->session, data + 4, data + 4 + X25519_KEY_SIZE)) {
+             logger_log(raop->logger, LOGGER_ERR, "Error initializing pair-verify handshake");
+@@ -505,20 +519,6 @@ raop_handler_pairverify(raop_conn_t *conn,
+         if (pairing_session_get_signature(conn->session, signature)) {
+             logger_log(raop->logger, LOGGER_ERR, "Error getting ED25519 signature");
+         }
+-        if (register_check) {
+-            bool registered_client = true;
+-            if (raop->callbacks.check_register) {
+-                const unsigned char *pk = data + 4 + X25519_KEY_SIZE;
+-                char *pk64 = NULL;
+-                ed25519_pk_to_base64(pk, &pk64);
+-                registered_client = raop->callbacks.check_register(raop->callbacks.cls, pk64);
+-                free (pk64);
+-            }
+-
+-            if (!registered_client) {
+-                return;
+-            }
+-        }
+         *response_data = calloc(1, sizeof(public_key) + sizeof(signature));
+         if (*response_data) {
+             http_response_add_header(response, "Content-Type", "application/octet-stream");
+@@ -602,6 +602,12 @@ raop_handler_setup(raop_conn_t *conn,
+     const char *dacp_id = NULL;
+     const char *active_remote_header = NULL;
+     bool logger_debug = (logger_get_level(raop->logger) >= LOGGER_DEBUG);
++
++    /* Chill Mirroring: nothing starts before the device has proved it is a remembered one */
++    if (raop->use_pin && !pairing_session_is_verified(conn->session)) {
++        http_response_init(response, "RTSP/1.0", 470, "Client Authentication Failure");
++        return;
++    }
+     
+     const char *data = NULL;
+     int data_len = 0;
+diff --git a/uxplay.cpp b/uxplay.cpp
+index fad6c1e..b39e6c6 100644
+--- a/uxplay.cpp
++++ b/uxplay.cpp
+@@ -23,6 +23,9 @@
+ #include <stddef.h>
+ #include <cstring>
+ #include <unistd.h>
++#ifdef __linux__
++#include <sys/prctl.h>
++#endif
+ #include <ctype.h>
+ #include <string>
+ #include <algorithm>
+@@ -2875,6 +2878,11 @@ int main (int argc, char *argv[]) {
+ void real_main (int argc, char *argv[]) {
+ #else
+ int main (int argc, char *argv[]) {
++#endif
++    /* Chill Mirroring: report each line at once when another program reads the output, and end with that program. */
++    setvbuf(stdout, NULL, _IOLBF, 0);
++#ifdef __linux__
++    prctl(PR_SET_PDEATHSIG, SIGTERM);
+ #endif
+     std::vector<char> server_hw_addr;
+     std::string config_file = "";

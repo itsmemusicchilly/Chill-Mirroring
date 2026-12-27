@@ -11,3 +11,4 @@ proofs/*/node_modules/
 proofs/*/app/build/
 desktop/test-results/
 installers/
+desktop/uxplay/out/
