@@ -13,7 +13,7 @@ Shows the screens of your phones and tablets on your computer, several at once, 
 **Computer (Ubuntu or Debian)**
 
 ```bash
-sudo apt install ./chill-mirroring_1.5.0_amd64.deb
+sudo apt install ./chill-mirroring_1.5.1_amd64.deb
 ```
 
 **iPhone and iPad** need nothing installed.
@@ -80,7 +80,7 @@ To stop, tap **Stop** on the phone (in the app or its notification), or click **
 1. Open Chill Mirroring on the computer, then Mirroring360 on the phone. Tap **Chill Mirroring** in its list and allow screen sharing.
 2. On the computer, click **Accept** within two minutes. This is asked every time, unless **Connect without asking** is on.
 
-Sound comes along if you allow it on the phone. The picture is less sharp than with our own app.
+For sound, open **Settings** in Mirroring360, set **Audio source** to **Playing apps**, and allow it to record audio when it asks. The sound starts about a second after the picture. The picture is less sharp than with our own app.
 
 **From an iPhone or iPad**
 
@@ -123,6 +123,7 @@ On the computer you can:
 | "Computer changed" | Choose **Forget** only if you reset or reinstalled that computer |
 | "Port 47100 is already in use" | Close the other copy of the app |
 | Mirroring360 says it can't connect | Click **Accept** on the computer, and add the firewall rule for port 7100 above |
+| Mirroring360 shows a picture but no sound | Set **Audio source** to **Playing apps** in Mirroring360's settings, then share again |
 | "Mirroring360 can't connect: port 7100 is already in use" | Close the other program that receives screens, such as a separate UxPlay, then reopen the app |
 
 ## Build it yourself

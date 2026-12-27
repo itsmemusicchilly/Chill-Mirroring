@@ -298,10 +298,21 @@ async function rtsp(port: number) {
   return {
     close: () => socket.destroy(),
     get over() { return over; },
-    async ask(method: string, headers: string[] = [], body = '') {
+    get text() { return got; },
+    // Waits until what arrived since the last send satisfies the check.
+    async until(check: (text: string) => boolean, ms = 2000) {
+      for (const until = Date.now() + ms; Date.now() < until && !over; await new Promise(done => setTimeout(done, 10))) {
+        if (check(got)) return true;
+      }
+      return check(got);
+    },
+    send(method: string, headers: string[] = [], body = '') {
       got = '';
       const agent = 'User-Agent: Mirroring360/1.1.9.2';
       socket.write(`${method} rtsp://127.0.0.1/1 RTSP/1.0\r\nCSeq: ${++n}\r\n${agent}\r\n${headers.join('\r\n')}${headers.length ? '\r\n' : ''}Content-Length: ${body.length}\r\n\r\n${body}`);
+    },
+    async ask(method: string, headers: string[] = [], body = '') {
+      this.send(method, headers, body);
       for (const until = Date.now() + 2000; Date.now() < until && !over; await new Promise(done => setTimeout(done, 10))) {
         if (got.includes('\r\n\r\n')) break;
       }
@@ -317,24 +328,39 @@ const transport = 'Transport: RTP/AVP/UDP;unicast;mode=screen;interleaved=0-1;ti
 async function sound(t: TestContext, port: number, variable: boolean) {
   const dir = mkdtempSync(join(tmpdir(), 'chill-sound-'));
   const child = spawn(program, ['-n', 'Chill Sound', '-nh', '-p', String(port), '-m', '02:11:22:33:44:68', '-key', join(dir, 'key'), '-vs', '0', '-as', '0'],
-    { env: { ...process.env, UXPLAYRC: '/dev/null', ...(variable ? { CHILL_SOUND_PORT: String(port + 100) } : {}) } });
+    { env: { ...process.env, UXPLAYRC: '/dev/null', CHILL_STDIN: '1', ...(variable ? { CHILL_SOUND_PORT: String(port + 100) } : {}) } });
   let output = '';
   child.stdout.setEncoding('utf8').on('data', text => { output += text; });
+  child.stdin.on('error', () => {});
   t.after(async () => {
-    if (child.exitCode === null) await new Promise(done => { child.once('exit', done); child.kill(); });
+    if (child.exitCode === null) await new Promise(done => { child.once('exit', done); child.stdin.end(); child.kill(); });
     rmSync(dir, { recursive: true, force: true });
   });
   for (let n = 0; n < 50 && !output.includes('Initialized server socket'); n++) await new Promise(done => setTimeout(done, 100));
   assert.match(output, /Initialized server socket/);
-  return { output: () => output, line: () => rtsp(port + 1) };
+  return { output: () => output, line: () => rtsp(port + 1), stdin: (text: string) => child.stdin.write(text) };
+}
+
+// ANNOUNCE of the phone, answered only as far as UxPlay holds it back.
+async function announce(u: Awaited<ReturnType<typeof sound>>, a: Awaited<ReturnType<typeof rtsp>>) {
+  a.send('ANNOUNCE', ['Content-Type: application/sdp'], sdp());
+  assert.ok(await a.until(text => text.startsWith('RTSP/1.0 200 OK')), 'first text of the answer');
+  for (let n = 0; n < 50 && !/^chill sound wait 127\.0\.0\.1$/m.test(u.output()); n++) await new Promise(done => setTimeout(done, 20));
+  assert.match(u.output(), /^chill sound wait 127\.0\.0\.1$/m);
+}
+async function released(a: Awaited<ReturnType<typeof rtsp>>, cseq = 1) {
+  assert.ok(await a.until(text => text.includes('\r\n\r\n')), 'rest of the answer');
+  assert.match(a.text, /^RTSP\/1\.0 200 OK *\r\nServer: AirTunes\/[\d.]+\r\nCSeq: \d+\r\n\r\n$/);
+  assert.match(a.text, new RegExp(`CSeq: ${cseq}\\r`));
 }
 
 test('UxPlay answers the sound handshake of Mirroring360 and reports the phone', { skip }, async t => {
   const u = await sound(t, 27320, true);
   const a = await u.line();
-  const announce = await a.ask('ANNOUNCE', ['Content-Type: application/sdp'], sdp());
-  assert.equal(announce.code, 200);
-  assert.match(announce.head, /CSeq: 1/);
+  await announce(u, a);
+  assert.doesNotMatch(a.text, /\r\n/, 'nothing with a line end before the release');
+  u.stdin('sound 127.0.0.1\n');
+  await released(a);
   const setup = await a.ask('SETUP', [transport]);
   assert.equal(setup.code, 200);
   assert.match(setup.head, /Session: 1/);
@@ -376,7 +402,9 @@ test('without CHILL_SOUND_PORT UxPlay still refuses Mirroring360 sound', { skip 
 test('a sound connection leaves other connections alone and closing it leaves UxPlay answering', { skip }, async t => {
   const u = await sound(t, 27350, true);
   const a = await u.line();
-  assert.equal((await a.ask('ANNOUNCE', ['Content-Type: application/sdp'], sdp())).code, 200);
+  await announce(u, a);
+  u.stdin('sound 127.0.0.1\n');
+  await released(a);
   const b = await dial(27351);
   assert.notEqual((await b.ask('POST', '/pair-pin-start')).code, 0);
   b.close();
@@ -385,5 +413,58 @@ test('a sound connection leaves other connections alone and closing it leaves Ux
   a.close();
   const c = await dial(27351);
   assert.notEqual((await c.ask('POST', '/pair-pin-start')).code, 0);
+  c.close();
+});
+
+test('a held ANNOUNCE answer goes on with spaces and only the right sound line releases it', { skip }, async t => {
+  const u = await sound(t, 27360, true);
+  const a = await u.line();
+  await announce(u, a);
+  const first = a.text.length;
+  await new Promise(done => setTimeout(done, 2600));
+  assert.match(a.text, /^RTSP\/1\.0 200 OK +$/, 'only spaces, no line end');
+  assert.ok(a.text.length > first, 'at least one more space');
+  u.stdin('sound 10.0.0.9\n');
+  u.stdin('nonsense\n');
+  u.stdin(`sound 127.0.0.1${' '.repeat(485)}\n`);
+  await new Promise(done => setTimeout(done, 500));
+  assert.doesNotMatch(a.text, /\r\n/, 'not released by the wrong lines');
+  assert.equal(a.over, false);
+  u.stdin('sound 127.0.0.1\n');
+  await released(a);
+  a.close();
+});
+
+test('another connection is answered quickly while a sound connection is held', { skip }, async t => {
+  const u = await sound(t, 27370, true);
+  const a = await u.line();
+  await announce(u, a);
+  for (let n = 0; n < 3; n++) {
+    const began = Date.now(), b = await dial(27371);
+    assert.notEqual((await b.ask('POST', '/pair-pin-start')).code, 0);
+    assert.ok(Date.now() - began < 500, 'quick answer');
+    b.close();
+  }
+  assert.doesNotMatch(a.text, /\r\n/);
+  u.stdin('sound 127.0.0.1\n');
+  await released(a);
+  a.close();
+});
+
+test('a held connection that the client closes leaves UxPlay answering, also a new held one', { skip }, async t => {
+  const u = await sound(t, 27380, true);
+  const a = await u.line();
+  await announce(u, a);
+  a.close();
+  await new Promise(done => setTimeout(done, 300));
+  u.stdin('sound 127.0.0.1\n');   // nothing is held now
+  const b = await dial(27381);
+  assert.notEqual((await b.ask('POST', '/pair-pin-start')).code, 0);
+  b.close();
+  const c = await u.line();
+  await announce(u, c);
+  u.stdin('sound 127.0.0.1\n');
+  await released(c);
+  assert.equal((await c.ask('SETUP', [transport])).code, 200);
   c.close();
 });

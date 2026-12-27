@@ -20,6 +20,8 @@ export type Mirroring360 = {
   // Where the phones' sound goes, when the three UDP ports from there were free.
   soundPort: number | undefined;
   sound(address: string, timingPort: number): void;
+  // UxPlay holds this phone's sound until its picture runs.
+  soundWait(address: string): void;
   close(): Promise<void>;
 };
 
@@ -152,7 +154,8 @@ export async function startMirroring360(o: {
   port: number;
   soundPort?: number;
   onEvent(e: ServerEvent | AirplayEvent | SoundEvent): void;
-  timings?: { firstMs?: number; streamMs?: number; waitMs?: number; holdMs?: number; idleMs?: number; timingMs?: number };
+  onPicture?(address: string): void;
+  timings?: { soundWaitMs?: number; firstMs?: number; streamMs?: number; waitMs?: number; holdMs?: number; idleMs?: number; timingMs?: number };
 }): Promise<Mirroring360> {
   const firstMs = o.timings?.firstMs ?? 5000;
   const streamMs = o.timings?.streamMs ?? 10000;
@@ -160,6 +163,8 @@ export async function startMirroring360(o: {
   const holdMs = o.timings?.holdMs ?? 5000;
   const idleMs = o.timings?.idleMs ?? 10000;
   const timingMs = o.timings?.timingMs ?? 2000;
+  const soundWaitMs = o.timings?.soundWaitMs ?? 1000;
+  const waits = new Set<ReturnType<typeof setTimeout>>();
   const phones = new Set<Phone>();
   const sounds = new Map<string, Sound>();
   const closes = new Set<Promise<void>>();
@@ -226,7 +231,12 @@ export async function startMirroring360(o: {
   }
 
   function receive(p: Phone, data: Buffer) {
-    if (p.type === 1) p.config = configuration(data);
+    if (p.type === 1) {
+      const first = !p.config;
+      p.config = configuration(data);
+      // Mirroring360 never starts its picture when its sound is accepted first, so UxPlay waits for this.
+      if (first) o.onPicture?.(p.address);
+    }
     else if (p.type === 0) {
       if (!p.config) throw new Error('picture before settings');
       const nals = split(data, p.config.size);
@@ -377,6 +387,17 @@ export async function startMirroring360(o: {
         o.onEvent({ kind: 'connected', deviceId: p.deviceId, name: p.name, audio: true });
       }
     },
+    soundWait(address) {
+      if (closing) return;
+      address = plain(address);
+      // An old, dead connection of the same phone may still be in the set, so only the newest one counts.
+      const timer = setTimeout(() => {
+        waits.delete(timer);
+        const p = [...phones].filter(phone => phone.address === address).at(-1);
+        if (p?.state === 'live' && p.config) o.onPicture?.(address);
+      }, soundWaitMs);
+      waits.add(timer);
+    },
     accept(connId) {
       const p = [...phones].find(phone => phone.connId === connId && phone.state === 'waiting');
       if (!p) return;
@@ -417,6 +438,8 @@ export async function startMirroring360(o: {
     },
     close() {
       closing ??= (async () => {
+        for (const timer of waits) clearTimeout(timer);
+        waits.clear();
         for (const p of [...phones]) end(p);
         for (const address of [...sounds.keys()]) drop(address);
         await Promise.all([

@@ -219,7 +219,7 @@ async function start() {
   const airplayPort = Number(process.env.CHILL_AIRPLAY_PORT ?? 47110);
   try {
     // Copy n of AirPlay uses airplayPort + 10n to +2, so +3 is free.
-    mirroring360 = await startMirroring360({ port: mirroringPort, soundPort: airplayPort + 3, onEvent: route });
+    mirroring360 = await startMirroring360({ port: mirroringPort, soundPort: airplayPort + 3, onEvent: route, onPicture: address => airplay?.sound(address) });
   } catch (error) {
     problem((error as NodeJS.ErrnoException).code === 'EADDRINUSE'
       ? `Mirroring360 can't connect: port ${mirroringPort} is already in use.`
@@ -230,6 +230,7 @@ async function start() {
       ? join(process.resourcesPath, 'uxplay', process.platform === 'win32' ? 'uxplay.exe' : 'uxplay') : join(__dirname, '..', 'uxplay', 'out', process.platform === 'win32' ? 'uxplay.exe' : 'uxplay')),
     dir, computerId: settings.computerId, port: airplayPort, onEvent: publish, open: settings.autoAccept,
     soundPort: mirroring360?.soundPort, onSound: (address, timingPort) => mirroring360?.sound(address, timingPort),
+    onSoundWait: address => mirroring360?.soundWait(address),
   });
   if (!window.isDestroyed()) await window.loadFile(pagePath);
 }

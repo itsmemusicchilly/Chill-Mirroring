@@ -111,6 +111,8 @@ server.on('error', error => {
 });
 process.on('SIGTERM', () => void finish(0));
 if (process.env.CHILL_STDIN === '1') {
+  // What the computer writes, as received, next to the history.
+  process.stdin.on('data', chunk => appendFileSync(join(dirname(arg('-key')), 'stdin.jsonl'), JSON.stringify({ pid: process.pid, text: chunk.toString() }) + '\n'));
   process.stdin.on('end', () => void finish(0));
   process.stdin.resume();
 }

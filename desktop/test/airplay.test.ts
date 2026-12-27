@@ -35,9 +35,11 @@ async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 
   const media = new Set<string>();
   const jobs = new Set<Promise<void>>();
   const sounds: [string, number][] = [];
+  const waits: string[] = [];
   const airplay = startAirplay({
     program, dir, computerId: 'computer', port, timings, open, soundPort: 27290,
     onSound: (address, timingPort) => sounds.push([address, timingPort]),
+    onSoundWait: address => waits.push(address),
     onEvent(e) {
       events.push(e);
       if (e.kind === 'slot-signal' && e.message.type === 'offer') {
@@ -126,7 +128,17 @@ async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 
       assert.ok(waiting.size <= 1, 'two waiting programs overlap');
     }
   }
-  return { airplay, events, dir, port, sounds, command, spare, start, media, offers, answer, ready, history, oneSpare };
+  // What each copy got on its stdin, by process.
+  function stdin() {
+    const file = join(dir, 'airplay', 'stdin.jsonl');
+    const result = new Map<number, string>();
+    if (existsSync(file)) for (const line of readFileSync(file, 'utf8').trim().split('\n').filter(Boolean)) {
+      const { pid, text } = JSON.parse(line) as { pid: number; text: string };
+      result.set(pid, (result.get(pid) ?? '') + text);
+    }
+    return result;
+  }
+  return { airplay, events, dir, port, sounds, waits, stdin, command, spare, start, media, offers, answer, ready, history, oneSpare };
 }
 
 test('UxPlay starts only once the page is linked', async t => {
@@ -499,4 +511,40 @@ test('a sound line calls onSound and bad lines do not', async t => {
   await until(() => f.sounds.length >= 2);
   await delay(200);
   assert.deepEqual(f.sounds, [['192.168.1.5', 6001], ['fe80::1', 1]]);
+});
+
+test('a wait line calls onSoundWait, bad ones do not, and it is not a sound line', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  await f.command(0, 'line chill sound wait 192.168.1.5');
+  for (const bad of ['chill sound wait', 'chill sound wait ', 'chill sound wait name', 'chill sound wait 300.1.1.1',
+    'chill sound wait 192.168.1.5 x', 'chill sound wait 192.168.1.5 6001', 'chill sound wait  192.168.1.5',
+    ' chill sound wait 192.168.1.5', 'x chill sound wait 192.168.1.5']) await f.command(0, 'line ' + bad);
+  await f.command(0, 'line chill sound wait fe80::1');
+  await until(() => f.waits.length >= 2);
+  await delay(200);
+  assert.deepEqual(f.waits, ['192.168.1.5', 'fe80::1']);
+  assert.deepEqual(f.sounds, []);
+});
+
+test('sound reaches a running copy, a live one next to a spare one, and only with a real address', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  f.airplay.sound('x');
+  f.airplay.sound('1.2.3.4\nquit');
+  f.airplay.sound('192.168.1.5');
+  await until(() => f.stdin().size === 1);
+  await until(() => [...f.stdin().values()][0] === 'sound 192.168.1.5\n');
+  await delay(100);
+  assert.deepEqual([...f.stdin().values()], ['sound 192.168.1.5\n']);
+
+  await f.start();
+  await f.spare(2);
+  f.airplay.sound('192.168.1.6');
+  await until(() => f.stdin().size === 2 && [...f.stdin().values()].every(text => text.endsWith('sound 192.168.1.6\n')));
+  await delay(100);
+  assert.deepEqual([...f.stdin().values()].sort(), ['sound 192.168.1.5\nsound 192.168.1.6\n', 'sound 192.168.1.6\n']);
+
+  await f.airplay.close();
+  assert.doesNotThrow(() => f.airplay.sound('192.168.1.5'));
 });

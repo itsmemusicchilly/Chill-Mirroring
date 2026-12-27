@@ -22,6 +22,8 @@ export type AirplayEvent =
 
 export type Airplay = {
   send(slot: string, m: ComputerMessage): void;
+  // Lets UxPlay go on with the sound of this phone.
+  sound(address: string): void;
   disconnect(id: string): boolean;
   setOpen(open: boolean): void;
   forget(): Promise<void>;
@@ -69,6 +71,7 @@ export function startAirplay(o: {
   program: string; dir: string; computerId: string; port: number; open: boolean;
   soundPort?: number;
   onSound?(address: string, timingPort: number): void;
+  onSoundWait?(address: string): void;
   onEvent(e: AirplayEvent): void;
   timings?: { quickExitMs?: number; retryMs?: number; codeMs?: number };
 }): Airplay {
@@ -131,6 +134,11 @@ export function startAirplay(o: {
     const sound = /^chill sound (\S+) (\d{1,5})$/.exec(line);
     if (sound && isIP(sound[1]!) && Number(sound[2]) >= 1 && Number(sound[2]) <= 65535) {
       o.onSound?.(sound[1]!, Number(sound[2]));
+      return;
+    }
+    const wait = /^chill sound wait (\S+)$/.exec(line);
+    if (wait && isIP(wait[1]!)) {
+      o.onSoundWait?.(wait[1]!);
       return;
     }
     if (copy.state !== 'spare') return;
@@ -283,6 +291,15 @@ export function startAirplay(o: {
       const copy = [...copies.values()].find(copy => copy.slot === slot && copy.state !== 'ended');
       if (copy?.bridge) copy.bridge.handle(m);
       else if (copy) copy.messages.push(m);
+    },
+    sound(address) {
+      if (!isIP(address)) return;
+      // Any copy can hold the connection; one without it ignores the line.
+      for (const copy of copies.values()) {
+        const child = copy.child;
+        if (copy.state === 'ended' || !child?.pid || child.exitCode !== null || child.signalCode !== null || !child.stdin?.writable) continue;
+        try { child.stdin.write(`sound ${address}\n`); } catch { /* the copy is going away */ }
+      }
     },
     disconnect(id) {
       const copy = [...copies.values()].find(copy => copy.state !== 'ended' &&

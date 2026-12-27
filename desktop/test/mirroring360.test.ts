@@ -116,6 +116,7 @@ const sendTo = (socket: Udp, port: number, data: Buffer) =>
 
 async function fixture(t: TestContext, o: { page?: boolean; soundPort?: number; timings?: Parameters<typeof startMirroring360>[0]['timings'] } = {}) {
   const events: Event[] = [];
+  const pictured: string[] = [];
   const pages = new Map<string, Page>();
   const port = await freePort();
   let m!: Mirroring360;
@@ -159,7 +160,7 @@ async function fixture(t: TestContext, o: { page?: boolean; soundPort?: number; 
 
   const soundPort = o.soundPort ?? await freeSoundPort();
   m = await startMirroring360({
-    port, soundPort, timings: o.timings,
+    port, soundPort, timings: o.timings, onPicture: address => pictured.push(address),
     onEvent(e) {
       events.push(e);
       if (e.kind === 'slot-signal' && o.page !== false) signal(e.slot, e.message);
@@ -170,7 +171,7 @@ async function fixture(t: TestContext, o: { page?: boolean; soundPort?: number; 
     await Promise.all([...pages.values()].map(page => page.peer.close()));
   });
   return {
-    m, port, soundPort, events, pages,
+    m, port, soundPort, events, pages, pictured,
     sounds: () => events.filter((e): e is SoundEvent => e.kind === 'sound'),
     // What the page is told, without the signalling in between.
     kinds: () => events.map(e => e.kind).filter(kind => kind !== 'slot-signal'),
@@ -569,4 +570,78 @@ test('without free ports the picture still works and there is no sound', async t
   assert.equal(f.events.filter(e => e.kind === 'connected').length, 1);
   blocker.close();
   await udp(t, '0.0.0.0', base);
+});
+
+test('onPicture comes once, after the first settings packet and not before', async t => {
+  const f = await fixture(t);
+  const phone = await connectMirroring360({ port: f.port, name: 'Ann' });
+  t.after(() => phone.stop());
+  const request = await f.request('Ann');
+  await delay(100);
+  assert.deepEqual(f.pictured, []);
+  f.m.accept(request.connId);
+  await within(phone.answered, 15000);
+  phone.socket.write(post());
+  await delay(100);
+  assert.deepEqual(f.pictured, []);
+  phone.socket.write(Buffer.concat([settings, picture(nal(5, 300)), settings]));
+  await until(() => f.pictured.length === 1);
+  phone.socket.write(settings);
+  await delay(150);
+  assert.deepEqual(f.pictured, ['127.0.0.1']);
+});
+
+test('soundWait before the picture calls nothing by itself, and the settings packet then calls onPicture once', async t => {
+  const f = await fixture(t, { timings: { soundWaitMs: 50 } });
+  const a = await live(t, f, { name: 'Ann' });
+  f.m.soundWait('127.0.0.1');
+  await delay(200);
+  assert.deepEqual(f.pictured, []);
+  a.phone.socket.write(Buffer.concat([settings, settings]));
+  await until(() => f.pictured.length === 1);
+  await delay(100);
+  assert.deepEqual(f.pictured, ['127.0.0.1']);
+});
+
+test('soundWait while the picture runs calls onPicture after soundWaitMs', async t => {
+  const f = await fixture(t, { timings: { soundWaitMs: 200 } });
+  const a = await live(t, f, { name: 'Ann' });
+  a.phone.socket.write(settings);
+  await until(() => f.pictured.length === 1);
+  f.m.soundWait('::ffff:127.0.0.1');
+  await delay(80);
+  assert.equal(f.pictured.length, 1);
+  await until(() => f.pictured.length === 2);
+  assert.deepEqual(f.pictured, ['127.0.0.1', '127.0.0.1']);
+});
+
+test('soundWait waits for the newer connection of the same address when an old one is still live', async t => {
+  const f = await fixture(t, { timings: { soundWaitMs: 100 } });
+  const old = await live(t, f, { name: 'Old' });
+  old.phone.socket.write(settings);
+  await until(() => f.pictured.length === 1);
+  const newer = await connectMirroring360({ port: f.port, name: 'New' });
+  t.after(() => newer.stop());
+  const request = await f.request('New');
+  f.m.soundWait('127.0.0.1');
+  await delay(300);
+  assert.equal(f.pictured.length, 1);
+  f.m.accept(request.connId);
+  await within(newer.answered, 15000);
+  newer.socket.write(Buffer.concat([post(), settings]));
+  await until(() => f.pictured.length === 2);
+  await delay(100);
+  assert.equal(f.pictured.length, 2);
+});
+
+test('no onPicture comes after close', async t => {
+  const f = await fixture(t, { timings: { soundWaitMs: 150 } });
+  const a = await live(t, f, { name: 'Ann' });
+  a.phone.socket.write(settings);
+  await until(() => f.pictured.length === 1);
+  f.m.soundWait('127.0.0.1');
+  await f.m.close();
+  f.m.soundWait('127.0.0.1');
+  await delay(300);
+  assert.equal(f.pictured.length, 1);
 });
