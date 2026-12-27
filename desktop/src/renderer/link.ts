@@ -2,8 +2,7 @@ import type { ComputerMessage, PhoneMessage } from '../shared/protocol.ts';
 
 export class PhoneLink {
   readonly deviceId: string;
-  // The same stream lives across reconnects, so the page keeps one <video> per phone.
-  readonly stream = new MediaStream();
+  stream = new MediaStream();
   #send: (m: ComputerMessage) => void;
   #onTrack: () => void;
   #pc: RTCPeerConnection | null = null;
@@ -28,7 +27,6 @@ export class PhoneLink {
   close(): void {
     this.#pc?.close();
     this.#pc = null;
-    for (const track of this.stream.getTracks()) this.stream.removeTrack(track);
   }
 
   async #answer(sdp: string): Promise<void> {
@@ -36,7 +34,11 @@ export class PhoneLink {
     old?.close();
     const pc = new RTCPeerConnection();
     this.#pc = pc;
-    if (old) this.#waiting = [];
+    if (old) {
+      this.#waiting = [];
+      // A phone that returns sends tracks with their old IDs, and a stream ignores an ID it already holds.
+      this.stream = new MediaStream();
+    }
 
     pc.onicecandidate = ({ candidate }) => {
       if (!candidate || this.#pc !== pc) return;
@@ -44,10 +46,7 @@ export class PhoneLink {
     };
     pc.ontrack = ({ track }) => {
       if (this.#pc !== pc) return;
-      const replaced = this.stream.getTracks().filter(t => t.kind === track.kind);
       this.stream.addTrack(track);
-      // Removing the old track only after the new one is in keeps the stream active.
-      for (const t of replaced) this.stream.removeTrack(t);
       this.#onTrack();
     };
 

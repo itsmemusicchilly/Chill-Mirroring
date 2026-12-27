@@ -1,138 +1,6 @@
-import { test as base, expect, _electron } from '@playwright/test';
-import type { ElectronApplication, Page } from '@playwright/test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir, networkInterfaces } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:net';
-import { startFakePhones } from '../fake-phone.ts';
+import { networkInterfaces } from 'node:os';
 import type { FakePhone } from '../fake-phone.ts';
-
-const desktop = fileURLToPath(new URL('../../', import.meta.url));
-
-async function reservePort(port = 0) {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, resolve);
-  });
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('No TCP address');
-  return { port: address.port, close: () => new Promise<void>((resolve, reject) =>
-    server.close(error => error ? reject(error) : resolve())) };
-}
-
-type Fixture = {
-  port: number;
-  launch(port?: number): Promise<Page>;
-  closeApp(): Promise<void>;
-  phones(count: number, audio?: boolean, names?: string[]): Promise<FakePhone[]>;
-};
-
-const test = base.extend<{ rig: Fixture }>({
-  rig: async ({}, use) => {
-    const dir = await mkdtemp(join(tmpdir(), 'chill-grid-'));
-    const reservation = await reservePort();
-    const port = reservation.port;
-    await reservation.close();
-    let app: ElectronApplication | undefined;
-    const phones: FakePhone[] = [];
-    async function closeApp() {
-      if (!app) return;
-      const old = app;
-      app = undefined;
-      await old.close();
-    }
-    try {
-      await use({
-        port,
-        async launch(override = port) {
-          app = await _electron.launch({
-            cwd: desktop,
-            args: ['.', `--user-data-dir=${dir}`, '--mute-audio'],
-            env: { ...process.env, CHILL_PORT: String(override) },
-          });
-          const page = await app.firstWindow();
-          await page.waitForURL(url => url.protocol === 'file:' && url.pathname.endsWith('/dist/index.html'));
-          await page.waitForLoadState('domcontentloaded');
-          return page;
-        },
-        closeApp,
-        async phones(count, audio = false, names) {
-          const added = await startFakePhones({ count, audio, names, port });
-          phones.push(...added);
-          return added;
-        },
-      });
-    } finally {
-      try { await Promise.allSettled(phones.map(phone => phone.dispose())); }
-      finally {
-        await closeApp();
-        await rm(dir, { recursive: true, force: true });
-      }
-    }
-  },
-});
-
-const tiles = (page: Page) => page.locator('#grid .tile');
-const tile = (page: Page, phone: FakePhone) => page.locator(`#grid .tile[data-device-id="${phone.deviceId}"]`);
-const request = (page: Page, name: string) => page.getByRole('button', { name: `Accept ${name}`, exact: true });
-
-async function accept(page: Page, phone: FakePhone) {
-  await request(page, phone.name).first().click();
-  await expect(tile(page, phone)).toBeVisible();
-}
-async function add(page: Page, rig: Fixture, count: number, audio = false) {
-  const all: FakePhone[] = [];
-  // The server allows at most three simultaneous waiting requests.
-  for (let i = 0; i < count; i += 3) {
-    const names = Array.from({ length: Math.min(3, count - i) }, (_, n) => `Phone ${i + n + 1}`);
-    const batch = await rig.phones(names.length, audio, names);
-    for (const phone of batch) await accept(page, phone);
-    all.push(...batch);
-  }
-  return all;
-}
-async function layout(page: Page, name: 'Standard' | 'Side by side' | 'One big') {
-  await page.getByRole('button', { name: 'Choose grid layout' }).click();
-  await page.getByRole('menuitemradio', { name, exact: true }).click();
-}
-async function order(page: Page) {
-  return tiles(page).evaluateAll(elements => elements.map(element => element.getAttribute('data-device-id')));
-}
-async function playing(page: Page) {
-  await expect.poll(async () => page.locator('#grid video').evaluateAll(async elements => {
-    if (!elements.length) return false;
-    return (await Promise.all(elements.map(element => {
-      const video = element as HTMLVideoElement;
-      const before = video.currentTime;
-      return new Promise<boolean>(resolve => {
-        const timer = setTimeout(() => {
-          video.cancelVideoFrameCallback(callback);
-          resolve(false);
-        }, 1000);
-        const callback = video.requestVideoFrameCallback(() => {
-          clearTimeout(timer);
-          resolve(!video.paused && video.currentTime > before);
-        });
-      });
-    }))).every(Boolean);
-  }), { timeout: 12_000 }).toBe(true);
-}
-async function rememberVideos(page: Page) {
-  await page.evaluate(() => {
-    const videos = [...document.querySelectorAll<HTMLVideoElement>('#grid video')];
-    Object.assign(window, { rememberedVideos: videos.map(video => ({ video, time: video.currentTime })) });
-  });
-}
-async function sameVideos(page: Page) {
-  await playing(page);
-  expect(await page.evaluate(() => {
-    const saved = (window as unknown as { rememberedVideos: { video: HTMLVideoElement; time: number }[] }).rememberedVideos;
-    return saved.length === document.querySelectorAll('#grid video').length &&
-      saved.every(({ video, time }) => document.querySelector('#grid')!.contains(video) && video.currentTime > time);
-  })).toBe(true);
-}
+import { accept, add, expect, layout, order, playing, rememberVideos, request, reservePort, sameVideos, test, tile, tiles } from './rig.ts';
 
 test('an empty grid shows the Android steps and this computer\'s address', async ({ rig }) => {
   const page = await rig.launch();
@@ -279,7 +147,7 @@ test('a lost phone shows "Reconnecting", then leaves after 10 seconds; one that 
   await expect(tile(page, b!)).toContainText('Reconnecting');
   await b!.reconnect();
   await expect(tile(page, b!)).not.toHaveClass(/reconnecting/);
-  await sameVideos(page);
+  await sameVideos(page, false);
   await a!.dropNetwork();
   await expect(tile(page, a!)).toContainText('Reconnecting');
   // It must survive most of the grace period, then disappear around ten seconds.

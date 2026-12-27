@@ -20,7 +20,13 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 's
 app.commandLine.appendSwitch('disable-accelerated-video-decode');
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 
+const secureWebPreferences = {
+  contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false,
+  autoplayPolicy: 'no-user-gesture-required',
+} satisfies Electron.WebPreferences;
+
 let window: BrowserWindow | undefined;
+const popouts = new Set<BrowserWindow>();
 let server: PhoneServer | undefined;
 let stopAnnouncement: (() => void) | undefined;
 let ready = false;
@@ -97,16 +103,27 @@ async function start() {
 
   window = new BrowserWindow({
     width: 1280, height: 800, minWidth: 480, minHeight: 360,
-    webPreferences: {
-      preload: join(__dirname, 'preload.cjs'), contextIsolation: true,
-      sandbox: true, nodeIntegration: false, backgroundThrottling: false,
-      autoplayPolicy: 'no-user-gesture-required',
-    },
+    webPreferences: { ...secureWebPreferences, preload: join(__dirname, 'preload.cjs') },
   });
   const contents = window.webContents;
   contents.on('will-navigate', event => event.preventDefault());
   contents.on('will-frame-navigate', event => event.preventDefault());
-  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.setWindowOpenHandler(({ url }) => url === 'about:blank'
+    ? {
+      action: 'allow',
+      // No preload: a pop-out has no way to talk to the app.
+      overrideBrowserWindowOptions: { width: 400, height: 720, minWidth: 240, minHeight: 240, webPreferences: secureWebPreferences },
+    }
+    : { action: 'deny' });
+  contents.on('did-create-window', popout => {
+    popout.removeMenu();
+    popout.webContents.on('will-navigate', event => event.preventDefault());
+    popout.webContents.on('will-frame-navigate', event => event.preventDefault());
+    popout.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    popouts.add(popout);
+    popout.once('closed', () => popouts.delete(popout));
+  });
+  window.once('closed', () => { for (const popout of popouts) popout.destroy(); });
   const validSender = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) =>
     event.sender === contents && event.senderFrame === contents.mainFrame && event.senderFrame?.url === pageUrl;
   ipcMain.on('chill:ready', event => {

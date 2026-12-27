@@ -3,24 +3,32 @@ import type { LayoutName } from '../shared/layout.ts';
 import { placePhone, swapPhones } from '../shared/order.ts';
 import { renderGrid } from './grid.ts';
 import { PhoneLink } from './link.ts';
+import { popOut } from './popout.ts';
 
 declare global { interface Window { chill: Chill } }
 
 type PageEvent = Parameters<Parameters<Chill['onEvent']>[0]>[0];
+
+type Home = 'grid' | 'window';
 
 type Phone = {
   id: string;
   name: string;
   audio: boolean;
   muted: boolean;
-  home: 'grid' | 'window';
+  home: Home;
   link: PhoneLink;
   tile: HTMLElement;
+  // Stands in the grid while the tile is in a window.
+  slot: HTMLElement;
   video: HTMLVideoElement;
   nameEl: HTMLElement;
+  slotName: HTMLElement;
   sound: HTMLButtonElement;
   popOut: HTMLButtonElement;
   disconnect: HTMLButtonElement;
+  bringBack: HTMLButtonElement;
+  popup?: { close(): void };
   dropTimer?: number;
 };
 
@@ -99,19 +107,36 @@ function save(): void {
   chill.saveState({ layout, view, order });
 }
 
-// Where a tile lives: in the main grid, or in a window of its own.
-// The next task opens real windows here when `view` is 'windows' or `popOut` is set, and moves
-// the tile's element into the window. Until then every tile stays in the grid.
-export function placeTile(id: string, popOut = false): void {
+// Where a tile lives: in the main grid, or in a window of its own. Windows view puts every phone
+// in a window unless a caller says otherwise; render() then fills the grid.
+export function placeTile(id: string, to: Home = view === 'windows' ? 'window' : 'grid'): void {
   const phone = phones.get(id);
-  if (phone) phone.home = 'grid';
+  if (!phone || phone.home === to) return;
+  if (to === 'window') {
+    phone.popup = popOut(phone.tile, `${phone.name} — Chill Mirroring`, () => returnToGrid(id)) ?? undefined;
+    if (!phone.popup) return;
+  } else {
+    phone.popup?.close();
+    phone.popup = undefined;
+  }
+  phone.home = to;
+  phone.tile.draggable = to === 'grid';
+  refresh(phone);
+}
+
+function returnToGrid(id: string): void {
+  const phone = phones.get(id);
+  if (!phone) return;
+  placeTile(id, 'grid');
+  render();
+  if (document.hasFocus()) phone.tile.focus({ preventScroll: true });
 }
 
 function render(): void {
   const focused = document.activeElement;
   const tiles = order.flatMap(id => {
     const phone = phones.get(id);
-    return phone?.home === 'grid' ? [phone.tile] : [];
+    return phone ? [phone.home === 'grid' ? phone.tile : phone.slot] : [];
   });
   renderGrid(gridEl, tiles, layout);
   // Some browsers drop focus when an element moves.
@@ -156,7 +181,9 @@ function refresh(p: Phone): void {
     p.sound.setAttribute('aria-pressed', String(p.muted));
   }
   p.sound.replaceChildren(icon(!p.audio ? PATH.noSound : p.muted ? PATH.muted : PATH.soundOn));
-  p.popOut.setAttribute('aria-label', `Pop out ${p.name}`);
+  p.popOut.setAttribute('aria-label', p.home === 'window' ? `Return ${p.name} to grid` : `Pop out ${p.name}`);
+  p.slotName.textContent = p.name;
+  p.bringBack.setAttribute('aria-label', `Bring ${p.name} back to grid`);
   p.disconnect.setAttribute('aria-label', `Disconnect ${p.name}`);
 }
 
@@ -207,14 +234,29 @@ function createPhone(id: string, name: string, audio: boolean): Phone {
   stage.append(video);
   tile.append(head, stage);
 
+  const slot = h('section', 'slot');
+  slot.dataset.deviceId = id;
+  const slotName = h('span', 'slot-name');
+  const slotNote = h('span', 'slot-note');
+  slotNote.textContent = 'Showing in its own window';
+  const bringBack = textButton('Bring back', '', '');
+  slot.append(slotName, slotNote, bringBack);
+
   const p: Phone = {
-    id, name, audio, muted: false, home: 'grid', tile, video, nameEl, sound, popOut, disconnect,
+    id, name, audio, muted: false, home: 'grid', tile, slot, video, nameEl, slotName, sound, popOut, disconnect, bringBack,
     link: new PhoneLink(id, m => chill.send(id, m), () => showVideo(p)),
   };
   refresh(p);
 
   sound.addEventListener('click', () => { p.muted = !p.muted; refresh(p); });
-  popOut.addEventListener('click', () => { placeTile(id, true); render(); });
+  popOut.addEventListener('click', () => {
+    if (p.home === 'window') return returnToGrid(id);
+    placeTile(id, 'window');
+    render();
+    // The tile left with the focus; a keyboard user lands on the way back.
+    if (p.popup && document.hasFocus()) bringBack.focus();
+  });
+  bringBack.addEventListener('click', () => returnToGrid(id));
   disconnect.addEventListener('click', () => { chill.disconnect(id); removePhone(id); });
 
   tile.addEventListener('dragstart', e => {
@@ -247,6 +289,8 @@ function removePhone(id: string): void {
   const p = phones.get(id);
   if (!p) return;
   clearTimeout(p.dropTimer);
+  // Closing the window here never reaches returnToGrid: the phone is gone.
+  p.popup?.close();
   p.link.close();
   p.video.srcObject = null;
   // A removed tile never gets its dragend, so end the drag here.
