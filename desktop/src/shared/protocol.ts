@@ -29,7 +29,7 @@ export function parsePhoneMessage(raw: string): PhoneMessage | null {
         || typeof name !== 'string' || typeof audio !== 'boolean'
         || (token !== undefined && typeof token !== 'string')) return null;
 
-      const cleanName = Array.from(name.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim()).slice(0, 64).join('');
+      const cleanName = Array.from(name.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim()).slice(0, 64).join('');
       if (!cleanName) return null;
       return { type: 'hello', v, deviceId, name: cleanName, audio, ...(token === undefined ? {} : { token }) };
     }

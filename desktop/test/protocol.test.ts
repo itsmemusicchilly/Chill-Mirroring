@@ -71,3 +71,9 @@ test('rejects messages above the UTF-8 byte limit', () => {
   assert.equal(parsePhoneMessage(raw + ' '), null);
   assert.equal(parsePhoneMessage(JSON.stringify({ type: 'offer', sdp: 'é'.repeat(MAX_MESSAGE_BYTES / 2) })), null);
 });
+
+
+test('removes directional formatting characters from phone names', () => {
+  const name = 'A\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069B';
+  assert.deepEqual(parsePhoneMessage(JSON.stringify({ ...hello, name })), { ...hello, name: 'AB' });
+});

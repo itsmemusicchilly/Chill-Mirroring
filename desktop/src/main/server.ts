@@ -24,6 +24,7 @@ type Connection = {
   socket: WebSocket;
   connId: string;
   hello?: Hello;
+  pendingTimer?: ReturnType<typeof setTimeout>;
   state: 'new' | 'pending' | 'accepted' | 'finished';
 };
 
@@ -32,9 +33,13 @@ export async function startServer(o: {
   isTrusted(id: string, token?: string): boolean;
   issueToken(id: string, name: string): string;
   onEvent(e: ServerEvent): void;
-  timings?: { helloTimeoutMs?: number; pingIntervalMs?: number };
+  timings?: { helloTimeoutMs?: number; pingIntervalMs?: number; pendingTimeoutMs?: number };
 }): Promise<PhoneServer> {
-  const https = createServer({ key: o.key, cert: o.cert });
+  const https = createServer({
+    key: o.key, cert: o.cert, handshakeTimeout: 5000,
+    headersTimeout: 5000, requestTimeout: 5000, connectionsCheckingInterval: 1000,
+  });
+  https.maxConnections = 100;
   const wss = new WebSocketServer({
     server: https, path: '/', maxPayload: MAX_MESSAGE_BYTES,
     verifyClient: ({ req }, done) => done(req.headers.origin === undefined, 403),
@@ -45,6 +50,7 @@ export async function startServer(o: {
   function finish(c: Connection, event?: 'stopped' | 'dropped' | 'request-gone') {
     const previous = c.state;
     c.state = 'finished';
+    clearTimeout(c.pendingTimer);
     pending.delete(c.connId);
     const id = c.hello?.deviceId;
     if (id && accepted.get(id) === c) accepted.delete(id);
@@ -66,6 +72,7 @@ export async function startServer(o: {
       finish(old);
       old.socket.close();
     }
+    clearTimeout(c.pendingTimer);
     pending.delete(c.connId);
     c.state = 'accepted';
     accepted.set(hello.deviceId, c);
@@ -83,7 +90,10 @@ export async function startServer(o: {
       if (++misses >= 2) socket.terminate();
       else if (socket.readyState === WebSocket.OPEN) socket.ping();
     }, o.timings?.pingIntervalMs ?? 3000);
-    socket.on('error', () => socket.terminate());
+    socket.on('error', () => {
+      finish(c, c.state === 'pending' ? 'request-gone' : 'dropped');
+      socket.terminate();
+    });
     socket.on('close', () => {
       clearTimeout(helloTimer);
       clearInterval(heartbeat);
@@ -95,12 +105,18 @@ export async function startServer(o: {
         const message = binary ? null : parsePhoneMessage(data.toString());
         if (!message || (c.state === 'new' && message.type !== 'hello')
           || (c.state !== 'new' && message.type === 'hello')) {
+          finish(c, c.state === 'pending' ? 'request-gone' : 'dropped');
           socket.close(1008);
           return;
         }
         if (message.type === 'hello') {
           clearTimeout(helloTimer);
           c.hello = message;
+          const old = [...pending.values()].find(waiter => waiter.hello?.deviceId === message.deviceId);
+          if (old) {
+            finish(old, 'request-gone');
+            old.socket.close();
+          }
           if (message.token !== undefined && o.isTrusted(message.deviceId, message.token)) {
             confirm(c, message.token);
           } else if (pending.size >= 3) {
@@ -108,6 +124,11 @@ export async function startServer(o: {
           } else {
             c.state = 'pending';
             pending.set(c.connId, c);
+            c.pendingTimer = setTimeout(() => {
+              finish(c, 'request-gone');
+              send(c, { type: 'declined' });
+              socket.close();
+            }, o.timings?.pendingTimeoutMs ?? 120000);
             send(c, { type: 'pending' });
             o.onEvent({ kind: 'request', connId: c.connId, name: message.name });
           }
@@ -130,6 +151,7 @@ export async function startServer(o: {
     wss.once('error', reject);
     https.listen(o.port, () => {
       wss.removeListener('error', reject);
+      wss.on('error', error => console.error('WebSocket server failed', error));
       resolve();
     });
   });

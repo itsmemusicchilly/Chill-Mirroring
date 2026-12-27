@@ -32,6 +32,7 @@ export function loadSettings(dir: string): { settings: Settings; warning?: strin
   let data: unknown;
   try {
     data = JSON.parse(raw);
+    if (!record(data)) throw new Error('Settings must be an object');
   } catch {
     try {
       renameSync(path, join(dir, 'settings.broken.json'));
@@ -40,7 +41,6 @@ export function loadSettings(dir: string): { settings: Settings; warning?: strin
     }
     return { settings, warning: 'Damaged settings moved to settings.broken.json' };
   }
-  if (!record(data)) return { settings };
   if (typeof data.computerId === 'string' && data.computerId.trim().length > 0) {
     settings.computerId = data.computerId;
   }
@@ -65,7 +65,7 @@ export function saveSettings(dir: string, s: Settings): void {
   mkdirSync(dir, { recursive: true });
   const temp = join(dir, `settings.${randomUUID()}.tmp`);
   try {
-    writeFileSync(temp, JSON.stringify(s, null, 2), { mode: 0o600, flag: 'wx' });
+    writeFileSync(temp, JSON.stringify(s, null, 2), { mode: 0o600, flag: 'wx', flush: true });
     renameSync(temp, join(dir, 'settings.json'));
   } finally {
     rmSync(temp, { force: true });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,4 +55,58 @@ test('certificate is reusable, RSA 2048, valid for ten years and key is private'
   assert.equal(createPrivateKey(pair.key).asymmetricKeyDetails?.modulusLength, 2048);
   const years = (Date.parse(cert.validTo) - Date.parse(cert.validFrom)) / (365.25 * 86400000);
   assert.ok(Math.abs(years - 10) < 0.01);
+});
+
+
+test('non-object JSON is preserved as damaged settings', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'chill-settings-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const raw of ['[]', 'null', '42']) {
+    writeFileSync(join(dir, 'settings.json'), raw);
+    const { settings, warning } = loadSettings(dir);
+    assert.ok(warning, raw);
+    assert.equal(readFileSync(join(dir, 'settings.broken.json'), 'utf8'), raw);
+    assert.equal(settings.layout, 'standard');
+  }
+});
+
+test('invalid or mismatched certificate files are regenerated', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'chill-cert-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const keyPath = join(dir, 'key.pem');
+  const certPath = join(dir, 'cert.pem');
+  const original = await loadOrCreateCert(dir);
+  const oldKeyInode = statSync(keyPath).ino;
+  const oldCertInode = statSync(certPath).ino;
+  writeFileSync(certPath, '');
+  const repaired = await loadOrCreateCert(dir);
+  assert.ok(repaired.cert.length > 0, 'empty cert was reused');
+  assert.notEqual(statSync(keyPath).ino, oldKeyInode);
+  assert.notEqual(statSync(certPath).ino, oldCertInode);
+  assert.ok(new X509Certificate(repaired.cert).checkPrivateKey(createPrivateKey(repaired.key)));
+  writeFileSync(keyPath, original.key);
+  const matched = await loadOrCreateCert(dir);
+  assert.ok(new X509Certificate(matched.cert).checkPrivateKey(createPrivateKey(matched.key)));
+  writeFileSync(keyPath, 'invalid key');
+  const valid = await loadOrCreateCert(dir);
+  assert.ok(new X509Certificate(valid.cert).checkPrivateKey(createPrivateKey(valid.key)));
+  assert.equal(statSync(keyPath).mode & 0o777, 0o600);
+});
+
+
+test('settings temp file is synced before rename', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'chill-settings-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const trace = join(dir, 'trace.json');
+  const moduleUrl = new URL('../src/main/settings.ts', import.meta.url).href;
+  execFileSync(process.execPath, [
+    '--trace-events-enabled', '--trace-event-categories', 'node.fs.sync',
+    '--trace-event-file-pattern', trace, '--input-type=module', '-e',
+    `import { loadSettings, saveSettings } from ${JSON.stringify(moduleUrl)};
+     saveSettings(${JSON.stringify(dir)}, loadSettings(${JSON.stringify(dir)}).settings);`,
+  ]);
+  const events: { name: string; ph: string }[] = JSON.parse(readFileSync(trace, 'utf8')).traceEvents;
+  const syncEnd = events.findIndex(event => event.name === 'fs.sync.fsync' && event.ph === 'E');
+  const renameStart = events.findIndex(event => event.name === 'fs.sync.rename' && event.ph === 'B');
+  assert.ok(syncEnd >= 0 && renameStart > syncEnd, 'temp file must be synced before rename');
 });
