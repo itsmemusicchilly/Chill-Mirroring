@@ -20,6 +20,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
+    // android.util.Log does nothing in unit tests instead of throwing.
+    testOptions.unitTests.isReturnDefaultValues = true
+
     kotlinOptions {
         jvmTarget = "17"
     }

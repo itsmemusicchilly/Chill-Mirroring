@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_app">#111317</color>
+    <color name="bg_surface">#191C22</color>
+    <color name="bg_control">#232830</color>
+    <color name="text_primary">#F0F2F5</color>
+    <color name="text_secondary">#9CA3AF</color>
+    <color name="border_control">#6D7788</color>
+    <color name="accent">#52B6D0</color>
+    <color name="accent_tint">#152B33</color>
+    <color name="text_on_accent">#0A1417</color>
+    <color name="danger">#F06A60</color>
+    <color name="danger_tint">#331817</color>
+    <color name="text_on_danger">#140706</color>
+    <color name="warning_bg">#2E2411</color>
+    <color name="warning_text">#F5D08A</color>
+    <color name="warning_border">#C99335</color>
+</resources>

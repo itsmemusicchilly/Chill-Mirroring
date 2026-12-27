@@ -4,6 +4,12 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLServerSocket
@@ -64,5 +70,20 @@ class SignalingTest {
         connect(served.sha256)
         assertEquals("lost", events.poll(10, TimeUnit.SECONDS))
         assertNull(events.poll(500, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun aProxyOnThePhoneIsIgnored() {
+        val before = ProxySelector.getDefault()
+        ProxySelector.setDefault(object : ProxySelector() {
+            override fun select(uri: URI?) = listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 1)))
+            override fun connectFailed(uri: URI?, address: SocketAddress?, error: IOException?) {}
+        })
+        try {
+            connect(null)
+            assertEquals("first:${served.sha256}", events.poll(10, TimeUnit.SECONDS))
+        } finally {
+            ProxySelector.setDefault(before)
+        }
     }
 }

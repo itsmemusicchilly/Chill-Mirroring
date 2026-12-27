@@ -1,5 +1,6 @@
 package com.chill.mirroring
 
+import android.util.Log
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -7,6 +8,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.net.Proxy
 import java.security.cert.CertificateException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -32,6 +34,8 @@ class Signaling(host: String, port: Int, pin: String?, private val listener: Lis
             .sslSocketFactory(tls.socketFactory, trust)
             // The exact certificate is pinned, so its host name carries no information.
             .hostnameVerifier { _, _ -> true }
+            // The computer is on the same network; a proxy set on the phone can't reach it.
+            .proxy(Proxy.NO_PROXY)
             // Without pings, a phone that loses Wi-Fi would not notice for minutes.
             .pingInterval(3, TimeUnit.SECONDS)
             .connectTimeout(3, TimeUnit.SECONDS)
@@ -44,7 +48,8 @@ class Signaling(host: String, port: Int, pin: String?, private val listener: Lis
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(code, null)
+                // Echoing the code would throw when the computer sent none.
+                webSocket.close(1000, null)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -53,6 +58,7 @@ class Signaling(host: String, port: Int, pin: String?, private val listener: Lis
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (!ended.compareAndSet(false, true)) return
+                Log.w("Signaling", "connection failed", t)
                 if (pin != null && generateSequence(t) { it.cause }.any { it is CertificateException }) {
                     listener.onIdentityChanged()
                 } else {

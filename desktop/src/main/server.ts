@@ -46,6 +46,8 @@ export async function startServer(o: {
   });
   const pending = new Map<string, Connection>();
   const accepted = new Map<string, Connection>();
+  // Phones disconnected here that may not have heard it; without this they would silently come back.
+  const askAgain = new Set<string>();
 
   function finish(c: Connection, event?: 'stopped' | 'dropped' | 'request-gone') {
     const previous = c.state;
@@ -75,6 +77,7 @@ export async function startServer(o: {
     clearTimeout(c.pendingTimer);
     pending.delete(c.connId);
     c.state = 'accepted';
+    askAgain.delete(hello.deviceId);
     accepted.set(hello.deviceId, c);
     send(c, { type: 'accepted', token });
     o.onEvent({ kind: 'connected', deviceId: hello.deviceId, name: hello.name, audio: hello.audio });
@@ -117,7 +120,7 @@ export async function startServer(o: {
             finish(old, 'request-gone');
             old.socket.close();
           }
-          if (message.token !== undefined && o.isTrusted(message.deviceId, message.token)) {
+          if (message.token !== undefined && !askAgain.has(message.deviceId) && o.isTrusted(message.deviceId, message.token)) {
             confirm(c, message.token);
           } else if (pending.size >= 3) {
             socket.close(1008);
@@ -179,8 +182,10 @@ export async function startServer(o: {
       if (c) send(c, message);
     },
     disconnect(deviceId) {
+      askAgain.add(deviceId);
       const c = accepted.get(deviceId);
       if (!c) return;
+      c.socket.once('close', code => { if (code !== 1006) askAgain.delete(deviceId); });
       send(c, { type: 'stop' });
       finish(c, 'stopped');
       c.socket.close();

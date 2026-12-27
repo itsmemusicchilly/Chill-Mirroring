@@ -360,3 +360,31 @@ test('stale accept and decline are no-ops and decisions never emit request-gone'
   assert.equal(second.ws.readyState, WebSocket.OPEN);
   assert.deepEqual(f.events.map(e => e.kind), ['request', 'request', 'connected']);
 });
+
+test('a phone disconnected while unreachable must be accepted again; one that heard the goodbye need not', async t => {
+  const f = await fixture(t);
+  const token = issueToken(f.settings, deviceId, 'Phone');
+  const known = { ...hello, token };
+  const lost = await f.connect();
+  lost.send(known);
+  await lost.next();
+  lost.ws.terminate();
+  await until(() => f.events.at(-1)?.kind === 'dropped');
+  f.server.disconnect(deviceId);
+
+  const back = await f.connect();
+  back.send(known);
+  assert.deepEqual(await back.next(), { type: 'pending' });
+  f.server.accept(f.request());
+  const accepted = await back.next();
+  assert.equal(accepted.type, 'accepted');
+
+  const closed = once(back.ws, 'close');
+  f.server.disconnect(deviceId);
+  assert.deepEqual(await back.next(), { type: 'stop' });
+  await closed;
+  await delay(50);
+  const again = await f.connect();
+  again.send({ ...hello, token: accepted.token });
+  assert.equal((await again.next()).type, 'accepted');
+});

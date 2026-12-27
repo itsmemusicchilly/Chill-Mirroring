@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chill Mirroring</string>
+    <string name="computers_label">Computers on this network</string>
+    <string name="type_address">Type an address</string>
+    <string name="address_hint">192.168.1.10</string>
+    <string name="cd_address">Computer address</string>
+    <string name="share_sound">Share sound</string>
+    <string name="cd_share_sound">Share phone sound</string>
+    <string name="echo_note">Turn your phone\'s volume down to avoid echo.</string>
+    <string name="start_sharing">Start sharing</string>
+    <string name="cd_start_sharing">Start sharing screen</string>
+    <string name="waiting_for">Waiting for %1$s to accept</string>
+    <string name="cancel">Cancel</string>
+    <string name="cd_cancel_request">Cancel request</string>
+    <string name="declined">%1$s declined the request.</string>
+    <string name="unreachable">Couldn\'t reach %1$s. Check Wi-Fi and firewall.</string>
+    <string name="sharing_to">Sharing screen to %1$s</string>
+    <string name="reconnecting_to">Reconnecting to %1$s</string>
+    <string name="sound_on">Sound on</string>
+    <string name="sound_off">Sound off</string>
+    <string name="stop">Stop</string>
+    <string name="cd_stop">Stop sharing screen</string>
+    <string name="changed_title">Computer changed</string>
+    <string name="changed_message">%1$s has a new certificate. Only forget the old one if you reset that computer.</string>
+    <string name="forget">Forget</string>
+    <string name="cd_forget">Forget saved certificate</string>
+</resources>
