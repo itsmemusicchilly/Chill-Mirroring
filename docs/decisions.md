@@ -18,10 +18,9 @@ Things the design left open or that testing showed. Each line says what was deci
 
 ## iPhone and iPad
 
-- **UxPlay is the coming 1.74, not the released 1.73.7.** In 1.73.7 a device that never typed a code could get in, in three ways, and a device that typed the right code was refused. We proved both; 1.74 has neither problem, and `desktop/test/uxplay.test.ts` checks it. Cost: this version isn't officially released yet. Our patch only makes it report at once and end with the app.
+- **UxPlay is the coming 1.74, not the released 1.73.7.** In 1.73.7 a device that never typed a code could get in, in three ways, and a device that typed the right code was refused. We proved both; 1.74 has neither problem, and `desktop/test/uxplay.test.ts` checks it. Cost: this version isn't officially released yet. Our patch only makes it report at once, end with the app, and give up its name once a device has taken it.
 - **A name appears only once its link to the window is ready,** a moment after the app opens. An iPhone sends a full picture only at the start, so starting too early left the tile black.
-- **Every name asks for its own code once.** To an iPhone, "Chill Mirroring" and "Chill Mirroring 2" are different screens.
-- **The first free name is always the one waiting,** so one iPhone on its own always uses "Chill Mirroring" and types the code once.
+- **Everyone sees one name, "Chill Mirroring".** At first each connected iPhone added another ("Chill Mirroring 2" and so on), which was confusing and asked for a code per name. Now a copy of UxPlay gives up the name once a device has taken it, and the next copy continues with the same name, address, key and list of known devices. Cost: the name is gone for a second or two after each connection.
 - **At most nine at once,** as many as the grid is made for.
 - **Pictures are at most 1600 by 1600 and 30 a second.** UxPlay's normal 1920 by 1080 would make an upright iPhone only about 500 wide. Cost: slightly less sharp than the iPad's own screen.
 - **A UxPlay copy ends when its iPhone stops, and a fresh one starts.** Slower by a moment than reusing it, but nothing is left over from the last phone.

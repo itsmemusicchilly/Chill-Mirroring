@@ -68,8 +68,8 @@ test('X removes the iPhone and it can come back', async ({ rig }) => {
   await mine.getByRole('button', { name: 'Disconnect My iPad' }).click();
   await expect(mine).toHaveCount(0);
 
-  // The first name is free again, so that is where it comes back.
-  await rig.iphone(0, start('05', 'My iPad'));
+  // The spare stays on copy 1 when copy 0 ends.
+  await rig.iphone(1, start('05', 'My iPad'));
   await expect(mine).toBeVisible();
   await playing(page);
 });
@@ -121,7 +121,7 @@ test('Add phone names the copy to pick', async ({ rig }) => {
   await rig.iphone(0, start('08', 'My iPad'));
   await expect(iphoneTile(page, 'My iPad')).toBeVisible();
   await page.getByRole('button', { name: 'Add phone' }).click();
-  await expect(page.locator('#add-phone .airplay-name')).toHaveText('Chill Mirroring 2');
+  await expect(page.locator('#add-phone .airplay-name')).toHaveText('Chill Mirroring');
 });
 
 test('if iPhone support can\'t start, Add phone says why and Android still works', async ({ rig }) => {

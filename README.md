@@ -72,8 +72,8 @@ To stop, tap **Stop** on the phone (in the app or its notification), or click **
 **From an iPhone or iPad**
 
 1. Open Chill Mirroring on the computer. Both must be on the same network.
-2. Open Control Centre (swipe down from the top right corner), tap **Screen Mirroring**, and pick **Chill Mirroring**. For a second one at the same time, pick **Chill Mirroring 2**, and so on up to nine.
-3. The first time, type the 4-digit code shown on the computer. Each name asks for its own code once.
+2. Open Control Centre (swipe down from the top right corner), tap **Screen Mirroring**, and pick **Chill Mirroring**. Up to nine can share at once, all under that one name. If it's missing for a moment, another device has just connected; it comes back by itself.
+3. The first time, type the 4-digit code shown on the computer. You only do this once for each iPhone or iPad.
 
 To stop, tap **Screen Mirroring** again and then **Stop Mirroring**, or click **X** on the computer.
 

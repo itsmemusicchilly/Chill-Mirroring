@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +15,6 @@ import type { AirplayEvent } from '../src/main/airplay.ts';
 
 const fake = fileURLToPath(new URL('./fake-uxplay.mjs', import.meta.url));
 const phone = 'AA:BB:CC:DD:EE:FF';
-let nextPort = 27300;
 
 async function until(check: () => boolean, timeout = 5000) {
   const end = Date.now() + timeout;
@@ -26,9 +26,8 @@ async function until(check: () => boolean, timeout = 5000) {
 
 async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 500, retryMs: 1000, codeMs: 400 }, holdAnswer = false) {
   const dir = mkdtempSync(join(tmpdir(), 'chill-airplay-'));
-  const port = nextPort;
-  // Stay below the concurrently running screen tests, which start at 27400.
-  nextPort = nextPort === 27380 ? 27300 : nextPort + 20;
+  // All nine copies must stay below the screen tests, which start at 27400.
+  const port = 27300;
   const events: AirplayEvent[] = [];
   const peers = new Map<string, RTCPeerConnection>();
   const answers = new Set<string>();
@@ -88,8 +87,11 @@ async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 
       assert.equal(reply, 'ok\n');
     } finally { client.destroy(); }
   }
-  async function spare(name = 'Chill Mirroring') {
-    await until(() => events.some(e => e.kind === 'airplay' && 'name' in e && e.name === name));
+  function ready() {
+    return events.filter(e => e.kind === 'airplay' && 'name' in e);
+  }
+  async function spare(count = 1) {
+    await until(() => ready().length >= count);
     await until(() => [...peers.keys()].some(slot => answers.has(slot) && !events.some(e => e.kind === 'slot-gone' && e.slot === slot) && !events.some(e => e.kind === 'connected' && e.slot === slot)));
   }
   async function start(n = 0, id = phone, name = 'My iPad') {
@@ -108,7 +110,21 @@ async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 
     for (const [slot, sdp] of pendingAnswers) airplay.send(slot, { type: 'answer', sdp });
     pendingAnswers.clear();
   }
-  return { airplay, events, dir, port, command, spare, start, media, offers, answer };
+  function history() {
+    const file = join(dir, 'airplay', 'history.jsonl');
+    return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line) as {
+      event: 'start' | 'live' | 'exit'; pid: number; args: string[];
+    }) : [];
+  }
+  function oneSpare() {
+    const waiting = new Set<number>();
+    for (const entry of history()) {
+      if (entry.event === 'start') waiting.add(entry.pid);
+      else waiting.delete(entry.pid);
+      assert.ok(waiting.size <= 1, 'two waiting programs overlap');
+    }
+  }
+  return { airplay, events, dir, port, command, spare, start, media, offers, answer, ready, history, oneSpare };
 }
 
 test('UxPlay starts only once the page is linked', async t => {
@@ -166,18 +182,83 @@ test('the spare is announced, and an iPhone that starts becomes a connected phon
   await until(() => f.media.has('video') && f.media.has('audio'));
 });
 
-test('a second spare starts when the first is taken, and the first name comes back when it is free', async t => {
-  const f = await fixture(t, fake, { quickExitMs: 500, retryMs: 1000, codeMs: 3000 });
+test('every copy has the original identity and a different port', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  await f.start();
+  await f.spare(2);
+  await f.start(1, 'BB:BB:CC:DD:EE:FF', 'Second iPad');
+  await f.spare(3);
+  const hardware = '02:' + createHash('sha256').update('computer/0').digest('hex').slice(0, 10).match(/../g)!.join(':');
+  const starts = f.history().filter(entry => entry.event === 'start');
+  assert.equal(starts.length, 3);
+  for (const [n, { args }] of starts.entries()) {
+    for (const [flag, value] of [
+      ['-n', 'Chill Mirroring'], ['-m', hardware], ['-key', join(f.dir, 'airplay', '0.key')],
+      ['-reg', join(f.dir, 'airplay', '0.clients')], ['-p', String(f.port + 10 * n)],
+    ] as const) assert.equal(args[args.indexOf(flag) + 1], value);
+  }
+  assert.deepEqual(f.ready(), Array.from({ length: 3 }, () => ({ kind: 'airplay', name: 'Chill Mirroring' })));
+  f.oneSpare();
+});
+
+test('a running spare stays when a lower number becomes free', async t => {
+  const f = await fixture(t);
   await f.spare();
   const e = await f.start();
-  await f.spare('Chill Mirroring 2');
-  await f.command(1, 'code 1234');
-  await until(() => f.events.some(event => event.kind === 'code' && event.code === '1234'));
+  await f.spare(2);
   f.airplay.disconnect(e.deviceId);
-  await until(() => f.events.filter(e => e.kind === 'airplay' && 'name' in e && e.name === 'Chill Mirroring').length === 2);
+  await until(() => f.history().some(entry => entry.event === 'exit'));
+  await delay(400);
+  assert.equal(f.offers().length, 2);
   const next = await f.start(1, 'BB:BB:CC:DD:EE:FF', 'Second iPad');
   assert.notEqual(next.deviceId, e.deviceId);
-  assert.ok(f.events.some(event => event.kind === 'code-gone' && event.slot === next.slot));
+  await f.spare(3);
+  assert.equal(f.history().filter(entry => entry.event === 'start').at(-1)!.args[4], String(f.port));
+  f.oneSpare();
+});
+
+for (const action of ['cancel', 'crash']) {
+  test('only one waiting copy exists through ' + action, async t => {
+    const f = await fixture(t, fake, { quickExitMs: 5000, retryMs: 300, codeMs: 3000 });
+    await f.spare();
+    const e = await f.start();
+    await f.spare(2);
+    await f.command(1, 'code 1234');
+    await until(() => f.events.some(event => event.kind === 'code'));
+    const code = f.events.findLast(event => event.kind === 'code')!;
+    f.airplay.disconnect(e.deviceId);
+    await until(() => f.history().some(entry => entry.event === 'exit'));
+    if (action === 'cancel') assert.equal(f.airplay.disconnect(code.slot), true);
+    else {
+      await f.command(1, 'crash');
+      await until(() => f.events.some(event => event.kind === 'airplay' && 'problem' in event && event.problem === 'UxPlay stopped (1)'));
+      const started = Date.now();
+      assert.equal(f.offers().length, 2);
+      await f.spare(3);
+      assert.ok(Date.now() - started >= 200);
+    }
+    await f.spare(3);
+    await delay(400);
+    assert.equal(f.offers().length, 3);
+    f.oneSpare();
+  });
+}
+
+test('nine live copies leave no spare until a device leaves', async t => {
+  const f = await fixture(t);
+  let first = '';
+  for (let n = 0; n < 9; n++) {
+    await f.spare(n + 1);
+    const e = await f.start(n, 'AA:BB:CC:DD:EE:0' + n, 'iPad ' + n);
+    if (n === 0) first = e.deviceId;
+  }
+  await delay(400);
+  assert.equal(f.offers().length, 9);
+  f.airplay.disconnect(first);
+  await f.spare(10);
+  assert.equal(f.history().filter(entry => entry.event === 'start').at(-1)!.args[4], String(f.port));
+  f.oneSpare();
 });
 
 test('a code is shown, replaced and taken away', async t => {
@@ -214,7 +295,7 @@ test('an iPhone that comes back on another copy replaces itself', async t => {
   const f = await fixture(t);
   await f.spare();
   const old = await f.start();
-  await f.spare('Chill Mirroring 2');
+  await f.spare(2);
   const newer = await f.start(1, phone, 'New name');
   assert.equal(newer.deviceId, old.deviceId);
   assert.notEqual(newer.slot, old.slot);
@@ -237,7 +318,7 @@ test('names are cleaned', async t => {
   const f = await fixture(t);
   await f.spare();
   assert.equal((await f.start(0, phone, 'A (b) c')).name, 'A (b) c');
-  await f.spare('Chill Mirroring 2');
+  await f.spare(2);
   assert.equal((await f.start(1, 'BB:BB:CC:DD:EE:FF', 'x'.repeat(200))).name, 'x'.repeat(64));
 });
 
@@ -249,25 +330,32 @@ test("a program that can't start is reported and tried again later, not in a loo
   const started = Date.now();
   await until(() => problems().length === 2);
   assert.ok(Date.now() - started >= 200);
+});
 
+test('a live copy crashing leaves the existing spare available', async t => {
   const live = await fixture(t, fake, { quickExitMs: 5000, retryMs: 300, codeMs: 100 });
   await live.spare();
   const phone = await live.start();
+  await live.spare(2);
   await live.command(0, 'crash');
   await until(() => live.events.some(e => e.kind === 'stopped' && e.deviceId === phone.deviceId));
-  await until(() => live.events.some(e => e.kind === 'airplay' && 'problem' in e && e.problem === 'UxPlay stopped (1)'));
-  await until(() => live.events.filter(e => e.kind === 'airplay' && 'name' in e && e.name === 'Chill Mirroring').length === 2);
+  await until(() => live.history().some(entry => entry.event === 'exit'));
+  await delay(400);
+  assert.equal(live.offers().length, 2);
+  assert.ok(!live.events.some(e => e.kind === 'airplay' && 'problem' in e));
+  await live.start(1, 'BB:BB:CC:DD:EE:FF', 'Second iPad');
 });
 
 test('forgetting deletes the keys and keeps live phones', async t => {
   const f = await fixture(t);
   await f.spare();
   const e = await f.start();
-  await f.spare('Chill Mirroring 2');
-  const file = join(f.dir, 'airplay', '0.key');
-  writeFileSync(file, 'old');
+  await f.spare(2);
+  const files = Array.from({ length: 9 }, (_, n) =>
+    ['key', 'clients'].map(ext => join(f.dir, 'airplay', `${n}.${ext}`))).flat();
+  for (const file of files) writeFileSync(file, 'old');
   await f.airplay.forget();
-  assert.ok(!existsSync(file));
+  for (const file of files) assert.ok(!existsSync(file));
   assert.ok(!f.events.some(event => event.kind === 'stopped' && event.deviceId === e.deviceId));
 });
 
@@ -275,7 +363,7 @@ test('closing leaves nothing running', async t => {
   const f = await fixture(t);
   await f.spare();
   await f.start();
-  await f.spare('Chill Mirroring 2');
+  await f.spare(2);
   await f.airplay.close();
   for (const n of [0, 1]) {
     const client = connect(f.port + n * 10, '127.0.0.1');

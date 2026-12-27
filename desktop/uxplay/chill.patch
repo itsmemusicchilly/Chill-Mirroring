@@ -1,5 +1,5 @@
 diff --git a/uxplay.cpp b/uxplay.cpp
-index 86e84cc..4a89c4a 100644
+index 86e84cc..3d7e849 100644
 --- a/uxplay.cpp
 +++ b/uxplay.cpp
 @@ -23,6 +23,9 @@
@@ -12,7 +12,16 @@ index 86e84cc..4a89c4a 100644
  #include <ctype.h>
  #include <string>
  #include <algorithm>
-@@ -3424,6 +3427,11 @@ int main (int argc, char *argv[]) {
+@@ -2694,6 +2697,8 @@ extern "C" void video_reset(void *cls, reset_type_t type) {
+ extern "C" int video_set_codec_and_size(void *cls, video_codec_t codec, unsigned short width_source,
+                                         unsigned short height_source, unsigned short x_offset,
+                                         unsigned short y_offset, unsigned short width, unsigned short height) {
++    /* Chill Mirroring: this device has taken this copy. Free the name for the next copy, so people see one name only. */
++    unregister_dnssd();
+     bool video_is_h265 = (codec == VIDEO_CODEC_H265);
+     if (mux_to_file) {
+         mux_renderer_choose_video_codec(video_is_h265);
+@@ -3424,6 +3429,11 @@ int main (int argc, char *argv[]) {
  void real_main (int argc, char *argv[]) {
  #else
  int main (int argc, char *argv[]) {

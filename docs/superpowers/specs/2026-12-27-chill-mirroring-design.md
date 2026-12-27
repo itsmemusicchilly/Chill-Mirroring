@@ -93,7 +93,7 @@ Every phone gets its own window that can be moved and resized freely. The main w
 A panel with two short sets of steps:
 
 - **Android:** install the app from its APK file (copied to the phone, since it isn't on an app store), open it, pick this computer. Also shows this computer's address for typing in by hand.
-- **iPhone:** open Control Centre, tap Screen Mirroring, pick the name shown (for example "Chill Mirroring 2").
+- **iPhone:** open Control Centre, tap Screen Mirroring, pick "Chill Mirroring".
 
 This panel is also what an empty grid shows.
 

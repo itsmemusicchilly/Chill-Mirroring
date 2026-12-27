@@ -3,10 +3,17 @@ import { createServer, connect } from 'node:net';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { writeFileSync, existsSync } from 'node:fs';
+import { writeFileSync, existsSync, appendFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 const args = process.argv.slice(2);
 const arg = name => args[args.indexOf(name) + 1];
+const history = join(dirname(arg('-reg')), 'history.jsonl');
+function record(event) {
+  appendFileSync(history, JSON.stringify({ event, pid: process.pid, args }) + '\n');
+}
+record('start');
+process.on('exit', () => record('exit'));
 const picturePipeline = arg('-vrtp').split(' ! ');
 const soundPipeline = arg('-artp').split(' ! ');
 const picturePort = Number(/port=(\d+)/.exec(arg('-vrtp'))[1]);
@@ -51,6 +58,8 @@ async function finish(code) {
   for (const client of clients) client.destroy();
   server.close();
   await stopMedia();
+  // Keep the process alive briefly to expose overlapping waiting copies.
+  await new Promise(resolve => setTimeout(resolve, 200));
   process.exit(code);
 }
 
@@ -60,6 +69,7 @@ async function command(line) {
   } else if (line.startsWith('start ')) {
     const [, id, name] = /^start (\S+) (.*)$/.exec(line);
     console.log(`connection request from ${name} (iPad14,3) with deviceID = ${id}`);
+    record('live');
     console.log('raop_rtp_mirror starting mirroring');
     // Keep the picture socket open from startup, as UxPlay does.
     gst(['videotestsrc is-live=true pattern=ball', 'video/x-raw,format=I420,width=1200,height=1600,framerate=30/1',

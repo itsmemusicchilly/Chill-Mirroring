@@ -27,7 +27,8 @@ export type Airplay = {
 };
 
 type Copy = {
-  n: number; slot: string; name: string;
+  n: number; slot: string;
+  wasLive?: boolean;
   state: 'starting' | 'spare' | 'live' | 'ended';
   bridge?: Bridge; child?: ChildProcess;
   wake?: () => void;
@@ -43,7 +44,7 @@ function hash(value: string) {
   return createHash('sha256').update(value).digest();
 }
 
-function deviceId(value: string) {
+export function deviceId(value: string) {
   const bytes = hash(value).subarray(0, 16);
   bytes[6] = (bytes[6]! & 15) | 80;
   bytes[8] = (bytes[8]! & 63) | 128;
@@ -68,14 +69,14 @@ export function startAirplay(o: {
 }): Airplay {
   const dir = join(o.dir, 'airplay');
   const copies = new Map<number, Copy>();
-  const retries = new Map<number, ReturnType<typeof setTimeout>>();
+  const name = 'Chill Mirroring';
+  let retry: ReturnType<typeof setTimeout> | undefined;
   const quickExitMs = o.timings?.quickExitMs ?? 5000;
   const retryMs = o.timings?.retryMs ?? 30000;
   const codeMs = o.timings?.codeMs ?? 120000;
   let closed = false;
   let forgetting: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
-  let announced: string | undefined;
 
   function clearCode(copy: Copy) {
     clearTimeout(copy.codeTimer);
@@ -92,7 +93,6 @@ export function startAirplay(o: {
     if (live) o.onEvent({ kind: 'stopped', deviceId: copy.phone!.deviceId });
     clearCode(copy);
     o.onEvent({ kind: 'slot-gone', slot: copy.slot });
-    if (announced === copy.name) announced = undefined;
     const child = copy.child;
     if (child && child.exitCode === null && child.signalCode === null && child.pid) {
       child.kill('SIGTERM');
@@ -102,36 +102,20 @@ export function startAirplay(o: {
     }
   }
 
-  function spareNumber() {
-    let n = 0;
-    while (n < 9 && copies.get(n)?.state === 'live') n++;
-    return n;
-  }
-
   function reconcile() {
-    if (closed || forgetting) return;
-    const n = spareNumber();
-    for (const copy of copies.values()) {
-      if (copy.n > n && copy.state !== 'live' && !copy.code) end(copy);
-    }
-    for (const [number, timer] of retries) if (number > n) {
-      clearTimeout(timer);
-      retries.delete(number);
-    }
-    if (n === 9) return;
-    const copy = copies.get(n);
-    if (!copy && !retries.has(n)) startCopy(n);
-    else if (copy?.state === 'spare' && announced !== copy.name) {
-      announced = copy.name;
-      o.onEvent({ kind: 'airplay', name: copy.name });
-    }
+    if (closed || forgetting || retry) return;
+    // A waiting copy may still be announced until its process has gone.
+    if ([...copies.values()].some(copy => !copy.wasLive)) return;
+    let n = 0;
+    while (n < 9 && copies.has(n)) n++;
+    if (n < 9) startCopy(n);
   }
 
   function read(copy: Copy, line: string) {
     if (copy.state === 'ended') return;
     if (line === 'Initialized server socket(s)' && copy.state === 'starting') {
       copy.state = 'spare';
-      reconcile();
+      o.onEvent({ kind: 'airplay', name });
       return;
     }
     if (copy.state !== 'spare') return;
@@ -142,7 +126,7 @@ export function startAirplay(o: {
         copy.code = pin[1]!;
         o.onEvent({ kind: 'code', slot: copy.slot, code: copy.code });
       }
-      copy.codeTimer = setTimeout(() => { clearCode(copy); reconcile(); }, codeMs);
+      copy.codeTimer = setTimeout(() => clearCode(copy), codeMs);
       return;
     }
     const request = /^connection request from (.*) \([^()]+\) with deviceID = (\S+)$/.exec(line);
@@ -156,14 +140,14 @@ export function startAirplay(o: {
       for (const old of copies.values()) if (old !== copy && old.state === 'live' && old.phone?.deviceId === copy.phone.deviceId) end(old);
       clearCode(copy);
       copy.state = 'live';
-      if (announced === copy.name) announced = undefined;
+      copy.wasLive = true;
       o.onEvent({ kind: 'connected', ...copy.phone, audio: true, slot: copy.slot });
       reconcile();
     }
   }
 
   function startCopy(n: number) {
-    const copy: Copy = { n, slot: randomUUID(), name: n ? `Chill Mirroring ${n + 1}` : 'Chill Mirroring',
+    const copy: Copy = { n, slot: randomUUID(),
       state: 'starting', messages: [], done: Promise.resolve() };
     copies.set(n, copy);
     copy.done = run(copy);
@@ -204,11 +188,11 @@ export function startAirplay(o: {
       await linked;
       copy.wake = undefined;
       if (copy.state === 'ended') return;
-      const hardware = '02:' + [...hash(`${o.computerId}/${copy.n}`).subarray(0, 5)].map(byte => byte.toString(16).padStart(2, '0')).join(':');
+      const hardware = '02:' + [...hash(`${o.computerId}/0`).subarray(0, 5)].map(byte => byte.toString(16).padStart(2, '0')).join(':');
       const started = Date.now();
       const child = spawn(o.program, [
-        '-n', copy.name, '-nh', '-p', String(o.port + 10 * copy.n), '-m', hardware,
-        '-key', join(dir, `${copy.n}.key`), '-pin', '-reg', join(dir, `${copy.n}.clients`),
+        '-n', name, '-nh', '-p', String(o.port + 10 * copy.n), '-m', hardware,
+        '-key', join(dir, '0.key'), '-pin', '-reg', join(dir, '0.clients'),
         '-s', '1600x1600@60', '-fps', '30', '-vs', 'fakesink', '-as', 'fakesink',
         '-vrtp', `config-interval=-1 pt=96 aggregate-mode=zero-latency ! rtpstreampay ! tcpclientsink host=127.0.0.1 port=${copy.bridge.picturePort} sync=false`,
         '-artp', `pt=96 ! rtpL16depay ! audioconvert ! audioresample ! opusenc frame-size=10 ! rtpopuspay pt=111 ! rtpstreampay ! tcpclientsink host=127.0.0.1 port=${copy.bridge.soundPort} sync=false`,
@@ -242,13 +226,16 @@ export function startAirplay(o: {
     } finally {
       clearTimeout(copy.killTimer);
       end(copy);
-      if (problem && !closed && !forgetting && copy.n === spareNumber()) {
-        announced = undefined;
-        o.onEvent({ kind: 'airplay', problem });
-        retries.set(copy.n, setTimeout(() => {
-          retries.delete(copy.n);
-          reconcile();
-        }, retryDelay));
+      if (problem && !closed && !forgetting) {
+        const waiting = [...copies.values()].some(other => other !== copy && !other.wasLive);
+        if (!waiting) {
+          o.onEvent({ kind: 'airplay', problem });
+          clearTimeout(retry);
+          retry = setTimeout(() => {
+            retry = undefined;
+            reconcile();
+          }, retryDelay);
+        }
       }
       try { await copy.bridge?.close(); }
       finally {
@@ -258,9 +245,9 @@ export function startAirplay(o: {
     }
   }
 
-  function cancelRetries() {
-    for (const timer of retries.values()) clearTimeout(timer);
-    retries.clear();
+  function cancelRetry() {
+    clearTimeout(retry);
+    retry = undefined;
   }
 
   reconcile();
@@ -281,7 +268,7 @@ export function startAirplay(o: {
     forget() {
       if (closed) return Promise.resolve();
       forgetting ??= Promise.resolve().then(async () => {
-        cancelRetries();
+        cancelRetry();
         const waiting = [...copies.values()].filter(copy => copy.state !== 'live');
         for (const copy of waiting) end(copy);
         await Promise.all(waiting.map(copy => copy.done));
@@ -295,7 +282,7 @@ export function startAirplay(o: {
     close() {
       if (closing) return closing;
       closed = true;
-      cancelRetries();
+      cancelRetry();
       for (const copy of copies.values()) end(copy);
       closing = Promise.all([...copies.values()].map(copy => copy.done)).then(async () => { await forgetting; });
       return closing;
