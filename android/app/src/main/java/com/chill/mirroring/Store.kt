@@ -27,7 +27,16 @@ class Store(context: Context) {
         prefs.edit().putString("token.$key", token).apply()
     }
 
+    // Which computer an address belonged to last, so typing the address still checks that computer's certificate.
+    fun keyAt(host: String): String? = prefs.getString("address.$host", null)
+
+    fun saveAddress(host: String, key: String) {
+        prefs.edit().putString("address.$host", key).apply()
+    }
+
     fun forget(key: String) {
-        prefs.edit().remove("pin.$key").remove("token.$key").apply()
+        val edit = prefs.edit().remove("pin.$key").remove("token.$key")
+        prefs.all.filter { it.key.startsWith("address.") && it.value == key }.keys.forEach { edit.remove(it) }
+        edit.apply()
     }
 }

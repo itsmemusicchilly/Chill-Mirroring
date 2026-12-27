@@ -1,26 +1,31 @@
 {
   "name": "chill-mirroring-desktop",
+  "version": "1.0.0",
+  "description": "Shows phone screens on this computer, several at once.",
   "private": true,
   "type": "module",
   "main": "dist/main.cjs",
+  "desktopName": "chill-mirroring.desktop",
   "scripts": {
     "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "build": "node build.mjs",
     "start": "npm run build && electron .",
-    "e2e": "npm run build && playwright test"
+    "e2e": "npm run build && playwright test",
+    "dist": "npm run build && electron-builder --linux deb --publish never"
   },
   "dependencies": {
-    "ws": "8.23.4",
     "bonjour-service": "1.4.4",
-    "selfsigned": "5.5.0"
+    "selfsigned": "5.5.0",
+    "ws": "8.23.4"
   },
   "devDependencies": {
-    "electron": "45.8.2",
-    "typescript": "7.1.2",
-    "esbuild": "0.28.2",
     "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
     "@types/ws": "8.18.2",
-    "@types/node": "26.6.12"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
   }
 }

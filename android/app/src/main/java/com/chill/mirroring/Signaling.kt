@@ -72,9 +72,10 @@ class Signaling(host: String, port: Int, pin: String?, private val listener: Lis
         socket.send(json.toString())
     }
 
-    fun close() {
+    // The computer takes an orderly close as "the phone has stopped", so a phone that will return must not send one.
+    fun close(returning: Boolean = false) {
         ended.set(true)
-        socket.close(1000, null)
+        if (returning) socket.cancel() else socket.close(1000, null)
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()
     }

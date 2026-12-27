@@ -15,6 +15,14 @@ android {
         versionName = "1.0"
     }
 
+    buildTypes {
+        release {
+            // The debug build has test shortcuts other apps could use. Signed with this computer's own debug key,
+            // so an update must be built on the same computer.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -188,7 +188,7 @@ class MainActivity : Activity() {
         if (address.visibility != View.VISIBLE) return null
         val host = address.text.toString().trim()
         if (host.isEmpty()) return null
-        return found.firstOrNull { it.host == host && it.port == PORT } ?: Computer(host, host, PORT, "host:$host")
+        return found.firstOrNull { it.host == host && it.port == PORT } ?: Computer(host, host, PORT, store.keyAt(host) ?: "host:$host")
     }
 
     private fun updateStart() {

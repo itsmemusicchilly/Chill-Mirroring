@@ -1,9 +1,0 @@
-{
-  "name": "iphone-feed-proof",
-  "private": true,
-  "main": "main.js",
-  "dependencies": {
-    "electron": "^45.8.2",
-    "werift": "^0.29.4"
-  }
-}

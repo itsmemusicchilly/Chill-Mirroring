@@ -1,0 +1,18 @@
+appId: com.chill.mirroring
+productName: Chill Mirroring
+extraMetadata:
+  # The .deb format needs an address; this app has no website.
+  homepage: http://localhost
+files: [dist, package.json]
+directories:
+  output: build
+  buildResources: assets
+linux:
+  target: deb
+  icon: assets/icon.png
+  category: AudioVideo
+  executableName: chill-mirroring
+  syncDesktopName: true
+  maintainer: Chill Mirroring <none@localhost>
+deb:
+  artifactName: chill-mirroring_${version}_${arch}.deb

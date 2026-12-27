@@ -135,6 +135,13 @@ class ShareService : Service() {
         return START_NOT_STICKY
     }
 
+    // Without the notification, a swiped-away app would leave no Stop button in sight.
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (started && !getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+            end(sendStop = true, ShareStatus.Idle)
+        }
+    }
+
     override fun onDestroy() {
         end(sendStop = false, ShareStatus.Idle)
         super.onDestroy()
@@ -348,10 +355,11 @@ class ShareService : Service() {
             ComputerMessage.Pending -> setStatus(ShareStatus.Waiting(computer.name))
             is ComputerMessage.Accepted -> {
                 store.saveToken(computer.key, message.token)
+                store.saveAddress(computer.host, computer.key)
                 if (!offered) {
                     offered = true
                     accepted = true
-                    setStatus(sharing(reconnecting = false))
+                    setStatus(sharing(reconnecting = lostAt != 0L))
                     sendOffer()
                 }
             }
@@ -370,7 +378,7 @@ class ShareService : Service() {
 
     private fun lost() {
         generation++
-        signaling?.close()
+        signaling?.close(returning = accepted)
         signaling = null
         closePeer()
         if (!accepted) return end(sendStop = false, ShareStatus.Unreachable(computer.name))
@@ -409,7 +417,10 @@ class ShareService : Service() {
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
                 when (newState) {
                     PeerConnection.PeerConnectionState.FAILED -> onMain(id) { lost() }
-                    PeerConnection.PeerConnectionState.CONNECTED -> onMain(id) { lostAt = 0 }
+                    PeerConnection.PeerConnectionState.CONNECTED -> onMain(id) {
+                        lostAt = 0
+                        setStatus(sharing(reconnecting = false))
+                    }
                     else -> Unit
                 }
             }

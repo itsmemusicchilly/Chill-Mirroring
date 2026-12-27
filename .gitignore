@@ -10,3 +10,4 @@ test-results/
 proofs/*/node_modules/
 proofs/*/app/build/
 desktop/test-results/
+installers/
