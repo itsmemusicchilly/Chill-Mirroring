@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 
 const args = process.argv.slice(2);
 const arg = name => args[args.indexOf(name) + 1];
-const history = join(dirname(arg('-reg')), 'history.jsonl');
+const history = join(dirname(arg('-key')), 'history.jsonl');
 function record(event) {
   appendFileSync(history, JSON.stringify({ event, pid: process.pid, args }) + '\n');
 }
@@ -111,5 +111,5 @@ server.on('error', error => {
 });
 process.on('SIGTERM', () => void finish(0));
 await openPicture();
-for (const flag of ['-key', '-reg']) if (!existsSync(arg(flag))) writeFileSync(arg(flag), '');
+for (const flag of ['-key', '-reg']) if (args.includes(flag) && !existsSync(arg(flag))) writeFileSync(arg(flag), '');
 server.listen(Number(arg('-p')), '127.0.0.1', () => console.log('Initialized server socket(s)'));

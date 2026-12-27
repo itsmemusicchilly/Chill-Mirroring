@@ -5,7 +5,7 @@ import { issueToken, isTrusted } from '../src/main/trust.ts';
 import type { Settings } from '../src/main/settings.ts';
 
 test('tokens are random, hashed, device-specific and replaced when reissued', () => {
-  const s: Settings = { computerId: 'computer', layout: 'standard', view: 'grid', order: [], trusted: {} };
+  const s: Settings = { computerId: 'computer', layout: 'standard', view: 'grid', order: [], autoAccept: false, trusted: {} };
   const token = issueToken(s, 'phone', 'Phone');
   assert.equal(Buffer.from(token, 'hex').length, 32);
   assert.deepEqual(s.trusted.phone, { name: 'Phone', tokenHash: createHash('sha256').update(token).digest('hex') });

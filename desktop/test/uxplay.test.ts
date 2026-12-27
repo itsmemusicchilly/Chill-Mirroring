@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createCipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -128,11 +128,11 @@ async function dial(port: number) {
   };
 }
 
-async function uxplay(t: TestContext, port: number, remembered?: Buffer) {
+async function uxplay(t: TestContext, port: number, remembered?: Buffer, open = false) {
   const dir = mkdtempSync(join(tmpdir(), 'chill-uxplay-'));
   if (remembered) writeFileSync(join(dir, 'clients'), `${remembered.toString('base64')},${id},Known\n`);
   const child = spawn(program, ['-n', 'Chill Test', '-nh', '-p', String(port), '-m', '02:11:22:33:44:66', '-key', join(dir, 'key'),
-    '-pin', '-reg', join(dir, 'clients'), '-vs', '0', '-as', '0'], { env: { ...process.env, UXPLAYRC: '/dev/null' } });
+    ...(open ? [] : ['-pin', '-reg', join(dir, 'clients')]), '-vs', '0', '-as', '0'], { env: { ...process.env, UXPLAYRC: '/dev/null' } });
   let output = '';
   child.stdout.setEncoding('utf8').on('data', text => { output += text; });
   t.after(async () => {
@@ -146,7 +146,7 @@ async function uxplay(t: TestContext, port: number, remembered?: Buffer) {
     }
   };
   assert.ok(await says('Initialized server socket'), output);
-  return { says, line: () => dial(port + 1) };
+  return { says, line: () => dial(port + 1), dir };
 }
 
 test('UxPlay refuses a device that never entered a code, whichever way it asks', { skip }, async t => {
@@ -161,6 +161,22 @@ test('UxPlay refuses a device that never entered a code, whichever way it asks',
   b.close();
   assert.equal((await (await line()).ask('SETUP', 'rtsp://x/1', start)).code, 401, 'straight to the start');
   assert.equal(await says('connection request from', 300), undefined);
+});
+
+test('open UxPlay admits a device without a code and leaves remembered clients alone', { skip }, async t => {
+  const known = device(), stranger = device();
+  const { says, line, dir } = await uxplay(t, 27250, known.key, true);
+  const clients = join(dir, 'clients');
+  const before = readFileSync(clients, 'utf8');
+  const c = await line();
+  try {
+    await c.ask('POST', '/pair-setup', Buffer.alloc(32));
+    assert.equal(await stranger.verified(c), true);
+    void c.ask('SETUP', 'rtsp://x/1', start);
+    assert.ok(await says(/^connection request from Stranger \(iPad\) with deviceID = AA:BB:CC:DD:EE:FF$/m));
+    assert.equal(await says('registered new client:', 300), undefined);
+    assert.equal(readFileSync(clients, 'utf8'), before);
+  } finally { c.close(); }
 });
 
 test('UxPlay lets a remembered device in without a code', { skip }, async t => {

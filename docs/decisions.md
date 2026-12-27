@@ -26,6 +26,12 @@ Things the design left open or that testing showed. Each line says what was deci
 - **A UxPlay copy ends when its iPhone stops, and a fresh one starts.** Slower by a moment than reusing it, but nothing is left over from the last phone.
 - **The computer's own UxPlay, if there is one, is left alone.** Ours has other names and ports, and ignores its settings file.
 
+## Connecting without asking
+
+- **One switch covers all devices:** no Accept for Android phones, no code for iPhones and iPads. The user asked for it. It is off at first, because with it on anyone on the same Wi-Fi can put a picture and sound on the computer.
+- **It lets devices in, but doesn't remember them.** Otherwise a stranger who connected once could still get in after it's switched off.
+- **Switching it doesn't disturb connected devices.** Only the waiting UxPlay copy restarts, so the name is gone from iPhones for a second or two.
+
 ## Mirroring360
 
 - **Phones with the Mirroring360 Sender app can connect too,** because the user asked for it. It finds the computer by the same "Chill Mirroring" name, then sends its picture the way old Apple TVs received it, always to port 7100. We worked this out from what two real phones send (Infinix NOTE 40 and Samsung SM-S928B, version 1.1.9.2).

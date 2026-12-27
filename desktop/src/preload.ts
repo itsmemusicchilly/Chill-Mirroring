@@ -11,9 +11,10 @@ export type Chill = {
   decline(connId: string): void;
   send(deviceId: string, m: ComputerMessage): void;
   disconnect(deviceId: string): void;
-  getState(): Promise<State & { addresses: string[] }>;
+  getState(): Promise<State & { addresses: string[]; autoAccept: boolean }>;
   saveState(s: State): void;
   forgetAll(): void;
+  setAutoAccept(on: boolean): void;
 };
 
 const chill: Chill = {
@@ -28,6 +29,7 @@ const chill: Chill = {
   getState: () => ipcRenderer.invoke('chill:getState'),
   saveState: s => ipcRenderer.send('chill:saveState', s),
   forgetAll: () => ipcRenderer.send('chill:forgetAll'),
+  setAutoAccept: on => ipcRenderer.send('chill:setAutoAccept', on),
 };
 
 contextBridge.exposeInMainWorld('chill', chill);

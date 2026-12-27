@@ -93,6 +93,14 @@ async function start() {
   }
   persist(settings);
 
+  // With the switch on, nobody is asked; the page never sees the request.
+  function route(event: Event) {
+    if (event.kind === 'request' && settings.autoAccept) {
+      server?.accept(event.connId);
+      mirroring360?.accept(event.connId);
+    } else publish(event);
+  }
+
   // Otherwise Electron downloads a dictionary from Google; turning the spell checker off doesn't stop that.
   session.defaultSession.setSpellCheckerLanguages([]);
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -157,7 +165,7 @@ async function start() {
   });
   ipcMain.handle('chill:getState', event => {
     if (!validSender(event)) throw new Error('Invalid IPC sender');
-    return { layout: settings.layout, view: settings.view, order: settings.order, addresses: lanAddresses() };
+    return { layout: settings.layout, view: settings.view, order: settings.order, addresses: lanAddresses(), autoAccept: settings.autoAccept };
   });
   ipcMain.on('chill:saveState', (event, value: unknown) => {
     if (!validSender(event) || !record(value)) return;
@@ -165,6 +173,9 @@ async function start() {
     if ((layout !== 'standard' && layout !== 'side' && layout !== 'big') ||
         (view !== 'grid' && view !== 'windows') || !Array.isArray(order) || !order.every(value => typeof value === 'string' && value.length > 0)) return;
     persist({ ...settings, layout, view, order: [...new Set(order)] });
+  });
+  ipcMain.on('chill:setAutoAccept', (event, on: unknown) => {
+    if (validSender(event) && typeof on === 'boolean' && persist({ ...settings, autoAccept: on })) airplay?.setOpen(on);
   });
   ipcMain.on('chill:forgetAll', event => {
     if (validSender(event)) {
@@ -177,12 +188,13 @@ async function start() {
   try {
     const pair = await loadOrCreateCert(dir);
     server = await startServer({
-      port, ...pair, onEvent: publish,
+      port, ...pair, onEvent: route,
       isTrusted: (deviceId, token) => isTrusted(settings, deviceId, token),
       issueToken: (deviceId, name) => {
         const next = { ...settings, trusted: { ...settings.trusted } };
         const token = issueToken(next, deviceId, name);
-        if (!persist(next)) throw new Error('Could not remember phone');
+        // A phone let in without asking must ask again next time.
+        if (!settings.autoAccept && !persist(next)) throw new Error('Could not remember phone');
         return token;
       },
     });
@@ -194,7 +206,7 @@ async function start() {
   }
   const mirroringPort = Number(process.env.CHILL_MIRRORING360_PORT ?? 7100);
   try {
-    mirroring360 = await startMirroring360({ port: mirroringPort, onEvent: publish });
+    mirroring360 = await startMirroring360({ port: mirroringPort, onEvent: route });
   } catch (error) {
     problem((error as NodeJS.ErrnoException).code === 'EADDRINUSE'
       ? `Mirroring360 can't connect: port ${mirroringPort} is already in use.`
@@ -203,7 +215,7 @@ async function start() {
   airplay = startAirplay({
     program: process.env.CHILL_UXPLAY ?? (app.isPackaged
       ? join(process.resourcesPath, 'uxplay', 'uxplay') : join(__dirname, '..', 'uxplay', 'out', 'uxplay')),
-    dir, computerId: settings.computerId, port: Number(process.env.CHILL_AIRPLAY_PORT ?? 47110), onEvent: publish,
+    dir, computerId: settings.computerId, port: Number(process.env.CHILL_AIRPLAY_PORT ?? 47110), onEvent: publish, open: settings.autoAccept,
   });
   if (!window.isDestroyed()) await window.loadFile(pagePath);
 }

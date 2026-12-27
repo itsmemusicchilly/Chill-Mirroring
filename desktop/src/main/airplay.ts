@@ -22,6 +22,7 @@ export type AirplayEvent =
 export type Airplay = {
   send(slot: string, m: ComputerMessage): void;
   disconnect(id: string): boolean;
+  setOpen(open: boolean): void;
   forget(): Promise<void>;
   close(): Promise<void>;
 };
@@ -63,7 +64,7 @@ function lines(stream: Readable, receive: (line: string) => void) {
 }
 
 export function startAirplay(o: {
-  program: string; dir: string; computerId: string; port: number;
+  program: string; dir: string; computerId: string; port: number; open: boolean;
   onEvent(e: AirplayEvent): void;
   timings?: { quickExitMs?: number; retryMs?: number; codeMs?: number };
 }): Airplay {
@@ -75,6 +76,7 @@ export function startAirplay(o: {
   const retryMs = o.timings?.retryMs ?? 30000;
   const codeMs = o.timings?.codeMs ?? 120000;
   let closed = false;
+  let open = o.open;
   let forgetting: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
 
@@ -192,7 +194,7 @@ export function startAirplay(o: {
       const started = Date.now();
       const child = spawn(o.program, [
         '-n', name, '-nh', '-p', String(o.port + 10 * copy.n), '-m', hardware,
-        '-key', join(dir, '0.key'), '-pin', '-reg', join(dir, '0.clients'),
+        '-key', join(dir, '0.key'), ...(open ? [] : ['-pin', '-reg', join(dir, '0.clients')]),
         '-s', '1600x1600@60', '-fps', '30', '-vs', 'fakesink', '-as', 'fakesink',
         '-vrtp', `config-interval=-1 pt=96 aggregate-mode=zero-latency ! rtpstreampay ! tcpclientsink host=127.0.0.1 port=${copy.bridge.picturePort} sync=false`,
         '-artp', `pt=96 ! rtpL16depay ! audioconvert ! audioresample ! opusenc frame-size=10 ! rtpopuspay pt=111 ! rtpstreampay ! tcpclientsink host=127.0.0.1 port=${copy.bridge.soundPort} sync=false`,
@@ -264,6 +266,12 @@ export function startAirplay(o: {
       end(copy);
       reconcile();
       return true;
+    },
+    setOpen(value) {
+      if (closed || open === value) return;
+      open = value;
+      for (const copy of copies.values()) if (copy.state !== 'live') end(copy);
+      reconcile();
     },
     forget() {
       if (closed) return Promise.resolve();

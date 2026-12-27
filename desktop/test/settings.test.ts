@@ -44,6 +44,16 @@ test('settings round trip in a new folder and invalid fields use defaults', t =>
   assert.equal(typeof repaired.computerId, 'string');
 });
 
+test('autoAccept is off by default, loaded when saved true, and ignored when not a boolean', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'chill-settings-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(loadSettings(dir).settings.autoAccept, false);
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ autoAccept: true }));
+  assert.equal(loadSettings(dir).settings.autoAccept, true);
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ autoAccept: 'yes' }));
+  assert.equal(loadSettings(dir).settings.autoAccept, false);
+});
+
 test('certificate is reusable, RSA 2048, valid for ten years and key is private', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'chill-cert-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

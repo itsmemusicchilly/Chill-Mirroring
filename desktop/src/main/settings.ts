@@ -8,11 +8,12 @@ export type Settings = {
   layout: LayoutName;
   view: 'grid' | 'windows';
   order: string[];
+  autoAccept: boolean;
   trusted: Record<string, { name: string; tokenHash: string }>;
 };
 
 function defaults(): Settings {
-  return { computerId: randomUUID(), layout: 'standard', view: 'grid', order: [], trusted: {} };
+  return { computerId: randomUUID(), layout: 'standard', view: 'grid', order: [], autoAccept: false, trusted: {} };
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -49,6 +50,7 @@ export function loadSettings(dir: string): { settings: Settings; warning?: strin
   if (Array.isArray(data.order) && data.order.every(id => typeof id === 'string' && id.length > 0)) {
     settings.order = [...new Set(data.order)];
   }
+  if (typeof data.autoAccept === 'boolean') settings.autoAccept = data.autoAccept;
   if (record(data.trusted)) {
     settings.trusted = Object.fromEntries(Object.entries(data.trusted).filter(
       (entry): entry is [string, Settings['trusted'][string]] => {

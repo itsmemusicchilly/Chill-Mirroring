@@ -43,7 +43,7 @@ async function fixture(t: TestContext, timings?: Parameters<typeof startServer>[
   const port = address.port;
   await new Promise<void>(resolve => probe.close(() => resolve()));
   const events: ServerEvent[] = [];
-  const settings: Settings = { computerId: 'computer', layout: 'standard', view: 'grid', order: [], trusted: {} };
+  const settings: Settings = { computerId: 'computer', layout: 'standard', view: 'grid', order: [], autoAccept: false, trusted: {} };
   const server = await startServer({
     port, ...pair, timings, isTrusted: (id, token) => isTrusted(settings, id, token),
     issueToken: (id, name) => issueToken(settings, id, name), onEvent: event => events.push(event),

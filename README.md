@@ -13,7 +13,7 @@ Shows the screens of your phones and tablets on your computer, several at once, 
 **Computer (Ubuntu or Debian)**
 
 ```bash
-sudo apt install ./chill-mirroring_1.2.0_amd64.deb
+sudo apt install ./chill-mirroring_1.3.0_amd64.deb
 ```
 
 **iPhone and iPad** need nothing installed.
@@ -78,7 +78,7 @@ To stop, tap **Stop** on the phone (in the app or its notification), or click **
 **From Android with Mirroring360 Sender**, if you'd rather use that app than ours
 
 1. Open Chill Mirroring on the computer, then Mirroring360 on the phone. Tap **Chill Mirroring** in its list and allow screen sharing.
-2. On the computer, click **Accept** within two minutes. This is asked every time.
+2. On the computer, click **Accept** within two minutes. This is asked every time, unless **Connect without asking** is on.
 
 There is no sound this way, and the picture is less sharp than with our own app.
 
@@ -96,6 +96,7 @@ On the computer you can:
 - **Change the layout:** Standard, Side by side, or One big.
 - **Use separate windows:** **Windows** gives every phone its own; the arrow button on a tile does it for one phone.
 - **Mute** one phone with its speaker button.
+- **Connect without asking** (a switch under **Add phone**, off at first): no **Accept** and no code for any device. Anyone on your Wi-Fi can then show their screen on your computer, so only use it at home. Devices that got in this way must ask again once you switch it off.
 - **Forget all phones** (under **Add phone**), so each must be accepted, or type a code, again.
 
 ## Limits

@@ -75,6 +75,8 @@ let dragId: string | null = null;
 const phones = new Map<string, Phone>();
 const mutedPhones = new Set<string>();
 const requests = new Map<string, HTMLElement>();
+let autoAccept = false;
+const autoAcceptBoxes: HTMLInputElement[] = [];
 // One link per AirPlay copy, made when its offer arrives and kept for the phone that takes it.
 const slots = new Map<string, PhoneLink>();
 
@@ -459,6 +461,18 @@ function fillSetup(into: HTMLElement, addresses: string[]): void {
     list.append(i === 0 ? '' : ', ', code);
   });
   into.querySelector<HTMLElement>('.type-address')!.hidden = addresses.length === 0;
+  const box = into.querySelector<HTMLInputElement>('.auto-accept input')!;
+  const note = into.querySelector('.auto-accept .note')!;
+  // The template is filled in twice on one page.
+  note.id = `auto-accept-note-${autoAcceptBoxes.length}`;
+  box.setAttribute('aria-describedby', note.id);
+  box.checked = autoAccept;
+  autoAcceptBoxes.push(box);
+  box.addEventListener('change', () => {
+    autoAccept = box.checked;
+    for (const other of autoAcceptBoxes) other.checked = autoAccept;
+    chill.setAutoAccept(autoAccept);
+  });
   into.querySelector('.forget')!.addEventListener('click', () => {
     chill.forgetAll();
     order = order.filter(id => phones.has(id));
@@ -552,6 +566,7 @@ const ready = chill.getState().then(state => {
   layout = state.layout;
   view = state.view;
   order = state.order;
+  autoAccept = state.autoAccept;
   fillSetup(emptyEl, state.addresses);
   fillSetup(dialog.querySelector<HTMLElement>('.setup')!, state.addresses);
   syncToolbar();

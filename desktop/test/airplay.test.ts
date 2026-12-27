@@ -24,7 +24,7 @@ async function until(check: () => boolean, timeout = 5000) {
   }
 }
 
-async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 500, retryMs: 1000, codeMs: 400 }, holdAnswer = false) {
+async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 500, retryMs: 1000, codeMs: 400 }, holdAnswer = false, open = false) {
   const dir = mkdtempSync(join(tmpdir(), 'chill-airplay-'));
   // All nine copies must stay below the screen tests, which start at 27400.
   const port = 27300;
@@ -35,7 +35,7 @@ async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 
   const media = new Set<string>();
   const jobs = new Set<Promise<void>>();
   const airplay = startAirplay({
-    program, dir, computerId: 'computer', port, timings,
+    program, dir, computerId: 'computer', port, timings, open,
     onEvent(e) {
       events.push(e);
       if (e.kind === 'slot-signal' && e.message.type === 'offer') {
@@ -199,6 +199,93 @@ test('every copy has the original identity and a different port', async t => {
     ] as const) assert.equal(args[args.indexOf(flag) + 1], value);
   }
   assert.deepEqual(f.ready(), Array.from({ length: 3 }, () => ({ kind: 'airplay', name: 'Chill Mirroring' })));
+  f.oneSpare();
+});
+
+test('open starts without a code or registration, keeping the original identity', async t => {
+  const f = await fixture(t, fake, undefined, false, true);
+  await f.spare();
+  const args = f.history()[0]!.args;
+  assert.ok(!args.includes('-pin'));
+  assert.ok(!args.includes('-reg'));
+  const hardware = '02:' + createHash('sha256').update('computer/0').digest('hex').slice(0, 10).match(/../g)!.join(':');
+  for (const [flag, value] of [
+    ['-n', 'Chill Mirroring'], ['-m', hardware], ['-key', join(f.dir, 'airplay', '0.key')],
+  ] as const) assert.equal(args[args.indexOf(flag) + 1], value);
+  assert.ok(!existsSync(join(f.dir, 'airplay', '0.clients')));
+});
+
+test('changing open replaces the spare, keeps live devices and ignores the same value', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  const live = await f.start();
+  await f.spare(2);
+  const starts = () => f.history().filter(entry => entry.event === 'start');
+  const clients = join(f.dir, 'airplay', '0.clients');
+  writeFileSync(clients, 'remembered');
+  f.airplay.setOpen(true);
+  await f.spare(3);
+  assert.equal(starts().length, 3);
+  assert.ok(!starts()[2]!.args.includes('-pin'));
+  assert.ok(!starts()[2]!.args.includes('-reg'));
+  f.airplay.setOpen(true);
+  await delay(400);
+  assert.equal(f.offers().length, 3);
+  const guest = await f.start(1, 'BB:BB:CC:DD:EE:FF', 'Guest');
+  await f.spare(4);
+  assert.ok(!starts()[3]!.args.includes('-pin'));
+  f.airplay.setOpen(false);
+  await f.spare(5);
+  const args = starts()[4]!.args;
+  assert.ok(args.includes('-pin'));
+  assert.equal(args[args.indexOf('-reg') + 1], clients);
+  assert.equal(readFileSync(clients, 'utf8'), 'remembered');
+  f.airplay.setOpen(false);
+  await delay(400);
+  assert.equal(f.offers().length, 5);
+  assert.ok(!f.events.some(e => e.kind === 'slot-gone' && (e.slot === live.slot || e.slot === guest.slot)));
+  assert.ok(!f.events.some(e => e.kind === 'stopped'));
+  f.oneSpare();
+  await f.airplay.close();
+  f.airplay.setOpen(true);
+  assert.equal(f.offers().length, 5);
+});
+
+test('opening while a code is shown removes the code and its slot', async t => {
+  const f = await fixture(t, fake, { quickExitMs: 500, retryMs: 1000, codeMs: 10000 });
+  await f.spare();
+  await f.command(0, 'code 1234');
+  await until(() => f.events.some(e => e.kind === 'code'));
+  const code = f.events.find(e => e.kind === 'code')!;
+  f.airplay.setOpen(true);
+  assert.ok(f.events.some(e => e.kind === 'code-gone' && e.slot === code.slot));
+  assert.ok(f.events.some(e => e.kind === 'slot-gone' && e.slot === code.slot));
+  await f.spare(2);
+  f.oneSpare();
+});
+
+test('changing open during forget uses the new value after forget completes', async t => {
+  const f = await fixture(t);
+  await f.spare();
+  const forgetting = f.airplay.forget();
+  f.airplay.setOpen(true);
+  await forgetting;
+  await f.spare(2);
+  assert.ok(!f.history().filter(e => e.event === 'start').at(-1)!.args.includes('-pin'));
+  assert.equal(f.offers().length, 2);
+  f.oneSpare();
+});
+
+test('changing open during retry waits for the retry', async t => {
+  const f = await fixture(t, fake, { quickExitMs: 5000, retryMs: 1000, codeMs: 400 });
+  await f.spare();
+  await f.command(0, 'crash');
+  await until(() => f.events.some(e => e.kind === 'airplay' && 'problem' in e));
+  f.airplay.setOpen(true);
+  await delay(400);
+  assert.equal(f.offers().length, 1);
+  await f.spare(2);
+  assert.ok(!f.history().filter(e => e.event === 'start').at(-1)!.args.includes('-pin'));
   f.oneSpare();
 });
 
