@@ -1,0 +1,161 @@
+name: Build desktop installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        description: System to build
+        type: choice
+        options: [all, windows, mac-apple, mac-intel]
+        default: all
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}-${{ inputs.system }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: desktop
+
+jobs:
+  windows:
+    if: github.event_name == 'push' || inputs.system == 'all' || inputs.system == 'windows'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-libplist
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-gstreamer
+            mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good
+            mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-libav
+      - name: Build UxPlay
+        shell: msys2 {0}
+        run: bash uxplay/build-windows.sh
+      - run: npm.cmd ci
+      - name: Check, test and package
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npx.cmd --no-install tsc --noEmit
+          node --test "test/*.test.ts"
+          npm.cmd run dist:win
+      - name: Smoke test installed Windows app
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -notmatch '(?i)[\\/](msys[^\\/;]*|ucrt64|mingw64)([\\/]|$)' }) -join ';'
+          $setup = @(Get-ChildItem build -Filter 'chill-mirroring-setup_*.exe' -File)
+          if ($setup.Count -ne 1) { throw 'Expected one setup executable' }
+          $installer = Start-Process -FilePath $setup[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Installer failed with exit code $($installer.ExitCode)" }
+          $program = @(Get-ChildItem "$env:LOCALAPPDATA\Programs" -Filter 'Chill Mirroring.exe' -Recurse -File)
+          if ($program.Count -ne 1) { throw 'Expected one installed Chill Mirroring.exe' }
+          node test/smoke.ts $program[0].FullName smoke-windows.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: desktop/build/chill-mirroring-setup_*.exe
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smoke-windows
+          path: desktop/smoke-windows.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  mac:
+    if: github.event_name == 'push' || inputs.system != 'windows'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.system == 'mac-apple' && '[{"name":"apple","runner":"macos-15"}]' || inputs.system == 'mac-intel' && '[{"name":"intel","runner":"macos-15-intel"}]' || '[{"name":"apple","runner":"macos-15"},{"name":"intel","runner":"macos-15-intel"}]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install UxPlay dependencies
+        run: |
+          brew install cmake libplist openssl@3
+          cd "$RUNNER_TEMP"
+          url=https://gstreamer.freedesktop.org/data/pkg/osx/1.28.10
+          runtime=gstreamer-1.0-1.28.10-universal.pkg
+          devel=gstreamer-1.0-devel-1.28.10-universal.pkg
+          for pkg in "$runtime" "$devel"; do
+            curl --fail --location --retry 3 --output "$pkg" "$url/$pkg"
+          done
+          shasum -a 256 -c <<EOF
+          aefcfc170d13fdefc88823bfd0705da5e6cf7d9e99fd4c6f97145777aa3a67b9  $runtime
+          1ba986f922cf2c939b4cf43492f683cb787c4aa8ef52b43b6239c6f6dc5c6a40  $devel
+          EOF
+          for pkg in "$runtime" "$devel"; do
+            sudo installer -pkg "$pkg" -target /
+          done
+      - name: Build UxPlay
+        run: bash uxplay/build-mac.sh
+      - run: npm ci
+      - name: Check, test and package
+        run: |
+          export PATH="/Library/Frameworks/GStreamer.framework/Commands:$PATH"
+          npx --no-install tsc --noEmit
+          node --test "test/*.test.ts"
+          npm run dist:mac
+      - name: Smoke test installed Mac app
+        run: |
+          sudo mv /Library/Frameworks/GStreamer.framework "$RUNNER_TEMP/GStreamer.framework"
+          dmgs=(build/*.dmg)
+          [[ ${#dmgs[@]} -eq 1 && -f "${dmgs[0]}" ]]
+          mount=$(mktemp -d)
+          hdiutil attach "${dmgs[0]}" -readonly -nobrowse -mountpoint "$mount"
+          app='/Applications/Chill Mirroring.app'
+          ditto "$mount/Chill Mirroring.app" "$app"
+          hdiutil detach "$mount"
+          codesign --verify --deep --strict "$app"
+          node test/smoke.ts "$app/Contents/MacOS/Chill Mirroring" smoke-mac-${{ matrix.name }}.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-${{ matrix.name }}
+          path: desktop/build/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smoke-mac-${{ matrix.name }}
+          path: desktop/smoke-mac-${{ matrix.name }}.png
+          if-no-files-found: ignore
+          retention-days: 7

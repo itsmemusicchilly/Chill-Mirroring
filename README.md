@@ -6,7 +6,7 @@ Shows the screens of your phones and tablets on your computer, several at once, 
 
 - **Works now:** Linux computer, Android 10 or newer. Tested so far on one real phone (Infinix NOTE 40), an Android 14 emulator, and with nine simulated phones for 10 minutes.
 - **New:** iPhone and iPad. Also Android phones with the Mirroring360 Sender app. Four real Apple devices and two Android phones with Mirroring360 shared at the same time (2026-12-27). Picture and sound together work with Mirroring360 on a real Samsung phone. Not yet tried with a real iPhone.
-- **Not yet:** Windows and Mac.
+- **Not yet:** Windows and Mac. The automatic build for both is written, but it has not run yet, so there is nothing to install. The steps below are for when it has.
 
 ## Install
 
@@ -15,6 +15,17 @@ Shows the screens of your phones and tablets on your computer, several at once, 
 ```bash
 sudo apt install ./chill-mirroring_1.5.2_amd64.deb
 ```
+
+**Computer (Windows 10 or 11, 64-bit)**
+
+1. Open `chill-mirroring-setup_1.5.2.exe`. Windows warns that it doesn't know the maker, because the app isn't signed: click **More info**, then **Run anyway**.
+2. The first time, Windows asks up to twice whether the app may use the network, once for Chill Mirroring and once for `uxplay` (the part for iPhone and iPad). Tick **Private networks** and allow both. This needs an administrator.
+
+**Computer (Mac with macOS 15 or newer)**
+
+1. Open `chill-mirroring_1.5.2_arm64.dmg` (Apple chip, M1 or newer) or `chill-mirroring_1.5.2_x64.dmg` (Intel) and drag the app to **Applications**.
+2. Open it. macOS blocks it the first time, because the app isn't signed by a known developer: go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
+3. Allow it to find devices on your local network, and to accept incoming connections if macOS asks.
 
 **iPhone and iPad** need nothing installed.
 
@@ -26,7 +37,9 @@ sudo apt install ./chill-mirroring_1.5.2_amd64.deb
 
 ## Open the firewall
 
-Skip this if your computer has no active firewall (`sudo ufw status` says `inactive`).
+**Windows and Mac:** the questions above are enough. If you clicked them away, look for **Allow an app through Windows Firewall** (tick both programs under Private) or **System Settings > Privacy & Security > Local Network**. On Windows, your Wi-Fi must also be set to **Private network**.
+
+**Linux:** skip this if your computer has no active firewall (`sudo ufw status` says `inactive`).
 
 Find your network, for example `192.168.1.0/24`:
 
@@ -92,10 +105,10 @@ To stop, tap **Screen Mirroring** again and then **Stop Mirroring**, or click **
 
 On the computer you can:
 
-- **Rearrange:** drag a tile onto another, or press Ctrl+Left or Ctrl+Right.
+- **Rearrange:** drag a tile onto another, or press Ctrl+Left or Ctrl+Right (Cmd on a Mac).
 - **Change the layout:** Standard, Side by side, or One big.
 - **Use separate windows:** **Windows** gives every phone its own; the arrow button on a tile does it for one phone.
-- **Full screen:** press F11, and F11 again to leave. This hides the top bar. It also works for a phone in its own window.
+- **Full screen:** press F11, and F11 again to leave (Ctrl+Cmd+F on a Mac). This hides the top bar. It also works for a phone in its own window.
 - **Mute** one phone with its speaker button.
 - **Connect without asking** (a switch under **Add phone**, off at first): no **Accept** and no code for any device. Anyone on your Wi-Fi can then show their screen on your computer, so only use it at home. Devices that got in this way must ask again once you switch it off.
 - **Forget all phones** (under **Add phone**), so each must be accepted, or type a code, again.
@@ -140,6 +153,8 @@ npm install && npm run dist
 ```
 
 The installer ends up in `desktop/build/`. `npm test` runs the quick tests; `npm run e2e` tests the real window with simulated phones and needs Google Chrome.
+
+For Windows and Mac, `.github/workflows/build.yml` does the same on GitHub's own machines: on the repository's **Actions** page, choose **Build desktop installers**, then **Run workflow**, and download the installer from the finished run. A Mac version can only be built on a Mac.
 
 Phone app, in `android/` (JDK 21 and the Android SDK):
 

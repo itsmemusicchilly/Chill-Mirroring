@@ -7,7 +7,8 @@ cd "$(dirname "$0")"
 . ./common.sh
 
 cmake -S "$work/src" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DNO_MARCH_NATIVE=ON -DUSE_DNS_SD=OFF
-cmake --build "$work/build" -j"$(nproc)"
+jobs=$(nproc)
+cmake --build "$work/build" -j"$jobs"
 prepare_out
 mkdir -p out/gstreamer-1.0 out/licenses
 cp "$work/build/uxplay.exe" out/
@@ -28,20 +29,28 @@ copy_licenses() {
 
 copy_dependencies() {
     local dll source imports
-    imports=$(objdump -p "$1")
+    imports=$(objdump -p "$1" | awk '/DLL Name:/ {print $3}')
     while IFS= read -r dll; do
+        [[ -n "$dll" ]] || continue
         source="$MINGW_PREFIX/bin/$dll"
         # Windows supplies imports that are absent from UCRT64.
         if [[ -f "$source" && ! -f "out/$dll" ]]; then
-            cp "$source" out/
+            cp "$source" "out/$dll"
             copy_licenses "$source"
             copy_dependencies "out/$dll"
         fi
-    done < <(awk '/DLL Name:/ {print $3}' <<< "$imports")
+    done <<< "$imports"
 }
 copy_licenses "$MINGW_PREFIX/libexec/gstreamer-1.0/gst-plugin-scanner.exe"
-while IFS= read -r plugin; do
+# app, playback, opus: gst-plugins-base; videoparsersbad: gst-plugins-bad;
+# libav: gst-libav. Check every plugin and report its installed package.
+while IFS= read -r plugin || [[ -n "$plugin" ]]; do
     source="$MINGW_PREFIX/lib/gstreamer-1.0/libgst$plugin.dll"
+    if [[ ! -f "$source" ]]; then
+        echo "Missing GStreamer plugin: $source" >&2
+        exit 1
+    fi
+    pacman -Qo "$source"
     cp "$source" out/gstreamer-1.0/
     copy_licenses "$source"
 done < plugins.txt

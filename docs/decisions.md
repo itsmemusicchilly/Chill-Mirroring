@@ -56,6 +56,15 @@ Things the design left open or that testing showed. Each line says what was deci
 - **Commits use the GitHub noreply address,** in this project only. The work is on the branch `build/linux-android`, directly in the project folder.
 - **The visual design started before the two early experiments were finished,** and some steps were reviewed together instead of one by one. Both saved time; problems could have been found later.
 
+## Windows and Mac
+
+- **Built on GitHub's machines, only when asked.** A Mac version can only be built on a Mac, and Mac minutes in a private repository use up the free ones quickly. So `.github/workflows/build.yml` runs by hand, for one system at a time if wanted, or for a `v…` tag, and not on every change.
+- **The check uses what a person gets.** Each run installs its own finished installer and tests that program, without the build tools in reach, so a missing file shows up.
+- **macOS 15 or newer.** The libraries on the build machines are made for it. The build stops if any part needs something newer.
+- **Not signed.** Signing costs money every year for both systems, so both warn on the first start.
+- **On Windows the helper takes its ports for itself.** The usual setting there lets two programs share a port without noticing, and the switch to a spare port would never happen.
+- **On Windows the tests with a stand-in helper are skipped**, because it is a script that Windows can't start as a program. The tests with the real helper do run there.
+
 ## Known small problems
 
 - After the computer changes network, close and reopen the app so it shows and announces its new address.

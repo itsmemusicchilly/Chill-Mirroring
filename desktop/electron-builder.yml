@@ -26,7 +26,7 @@ mac:
   artifactName: chill-mirroring_${version}_${arch}.dmg
   identity: "-"
   hardenedRuntime: false
-  minimumSystemVersion: "12.0"
+  minimumSystemVersion: "15.0"
   extendInfo:
     NSLocalNetworkUsageDescription: "Phones and tablets on your network connect to this computer to show their screens."
     NSBonjourServices:
