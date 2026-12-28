@@ -5,7 +5,7 @@ import { networkInterfaces } from 'node:os';
 // The addresses a phone on the same network can reach: no containers, VPNs or virtual machines.
 export function lanAddresses(all = networkInterfaces()): string[] {
   const cards = Object.entries(all)
-    .filter(([name]) => !/docker|bridge|veth|virbr|tailscale|wireguard|^(?:br[-\d]|wg(?:\d|[-_])|tun|tap)/i.test(name))
+    .filter(([name]) => !/docker|bridge|veth|virbr|virtualbox|vmware|tailscale|wireguard|^utun|^(?:br[-\d]|wg(?:\d|[-_])|tun|tap)/i.test(name))
     .sort(([a], [b]) => Number(!/^(en|eth|wl|wlan|wi)/i.test(a)) - Number(!/^(en|eth|wl|wlan|wi)/i.test(b)));
   return [...new Set(cards.flatMap(([, entries]) => (entries ?? [])
     .filter(entry => entry.family === 'IPv4' && !entry.internal &&

@@ -241,7 +241,32 @@ diff --git a/lib/httpd.h b/lib/httpd.h
 diff --git a/lib/netutils.c b/lib/netutils.c
 --- a/lib/netutils.c
 +++ b/lib/netutils.c
-@@ -166,6 +166,11 @@ netutils_init_socket(unsigned short *port, int use_ipv6, int use_udp)
+@@ -119,11 +119,7 @@ netutils_init_socket(unsigned short *port, int use_ipv6, int use_udp)
+ 
+     struct sockaddr_storage saddr;
+     socklen_t socklen = 0;
+-#ifndef _WIN32
+     int reuseaddr = 1;
+-#else
+-    const char reuseaddr = 1;
+-#endif
+     
+     assert(port);
+ 
+@@ -132,7 +128,12 @@ netutils_init_socket(unsigned short *port, int use_ipv6, int use_udp)
+         goto cleanup;
+     }
+ 
++#ifdef _WIN32
++    /* Chill Mirroring: on Windows SO_REUSEADDR lets two programs bind one port, so the retry at port + 6 would never notice a taken port */
++    int ret = setsockopt(server_fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *) &reuseaddr, sizeof (reuseaddr));
++#else
+     int ret = setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &reuseaddr, sizeof (reuseaddr));
++#endif
+     if (ret == -1) {
+         goto cleanup;
+     }
+@@ -166,6 +167,11 @@ netutils_init_socket(unsigned short *port, int use_ipv6, int use_udp)
  
          socklen = sizeof(*sin6ptr);
          ret = bind(server_fd, (struct sockaddr *)sin6ptr, socklen);
@@ -253,7 +278,7 @@ diff --git a/lib/netutils.c b/lib/netutils.c
          if (ret == -1) {
              goto cleanup;
          }
-@@ -185,6 +190,11 @@ netutils_init_socket(unsigned short *port, int use_ipv6, int use_udp)
+@@ -185,6 +191,11 @@ netutils_init_socket(unsigned short *port, int use_ipv6, int use_udp)
  
          socklen = sizeof(*sinptr);
          ret = bind(server_fd, (struct sockaddr *)sinptr, socklen);

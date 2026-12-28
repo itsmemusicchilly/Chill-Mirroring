@@ -15,6 +15,8 @@ import type { AirplayEvent } from '../src/main/airplay.ts';
 
 const fake = fileURLToPath(new URL('./fake-uxplay.mjs', import.meta.url));
 const phone = 'AA:BB:CC:DD:EE:FF';
+// Windows cannot start test/fake-uxplay.mjs through its #! line, so the tests that need it to start are skipped there.
+const noFake = process.platform === 'win32' ? 'Windows cannot start test/fake-uxplay.mjs through its #! line' : false;
 
 async function until(check: () => boolean, timeout = 5000) {
   const end = Date.now() + timeout;
@@ -141,7 +143,7 @@ async function fixture(t: TestContext, program = fake, timings = { quickExitMs: 
   return { airplay, events, dir, port, sounds, waits, stdin, command, spare, start, media, offers, answer, ready, history, oneSpare };
 }
 
-test('UxPlay starts only once the page is linked', async t => {
+test('UxPlay starts only once the page is linked', { skip: noFake }, async t => {
   const f = await fixture(t, fake, undefined, true);
   await until(() => f.offers().length === 1);
   await delay(400);
@@ -154,7 +156,7 @@ test('UxPlay starts only once the page is linked', async t => {
   await f.command(0, 'code 1234');
 });
 
-test('without a link it reports no network and tries again later, not in a loop', async t => {
+test('without a link it reports no network and tries again later, not in a loop', { skip: noFake }, async t => {
   const f = await fixture(t, fake, { quickExitMs: 500, retryMs: 600, codeMs: 400 }, true);
   await until(() => f.offers().length === 1);
   const started = Date.now();
@@ -168,7 +170,7 @@ test('without a link it reports no network and tries again later, not in a loop'
   await f.spare();
 });
 
-test('disconnect, forget and close work while waiting for a link', async t => {
+test('disconnect, forget and close work while waiting for a link', { skip: noFake }, async t => {
   const f = await fixture(t, fake, undefined, true);
   await until(() => f.offers().length === 1);
   const first = f.offers()[0];
@@ -185,7 +187,7 @@ test('disconnect, forget and close work while waiting for a link', async t => {
   finally { client.destroy(); }
 });
 
-test('the spare is announced, and an iPhone that starts becomes a connected phone', async t => {
+test('the spare is announced, and an iPhone that starts becomes a connected phone', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   const e = await f.start();
@@ -196,7 +198,7 @@ test('the spare is announced, and an iPhone that starts becomes a connected phon
   await until(() => f.media.has('video') && f.media.has('audio'));
 });
 
-test('every copy has the original identity and a different port', async t => {
+test('every copy has the original identity and a different port', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   await f.start();
@@ -216,7 +218,7 @@ test('every copy has the original identity and a different port', async t => {
   f.oneSpare();
 });
 
-test('open starts without a code or registration, keeping the original identity', async t => {
+test('open starts without a code or registration, keeping the original identity', { skip: noFake }, async t => {
   const f = await fixture(t, fake, undefined, false, true);
   await f.spare();
   const args = f.history()[0]!.args;
@@ -229,7 +231,7 @@ test('open starts without a code or registration, keeping the original identity'
   assert.ok(!existsSync(join(f.dir, 'airplay', '0.clients')));
 });
 
-test('changing open replaces the spare, keeps live devices and ignores the same value', async t => {
+test('changing open replaces the spare, keeps live devices and ignores the same value', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   const live = await f.start();
@@ -265,7 +267,7 @@ test('changing open replaces the spare, keeps live devices and ignores the same 
   assert.equal(f.offers().length, 5);
 });
 
-test('opening while a code is shown removes the code and its slot', async t => {
+test('opening while a code is shown removes the code and its slot', { skip: noFake }, async t => {
   const f = await fixture(t, fake, { quickExitMs: 500, retryMs: 1000, codeMs: 10000 });
   await f.spare();
   await f.command(0, 'code 1234');
@@ -278,7 +280,7 @@ test('opening while a code is shown removes the code and its slot', async t => {
   f.oneSpare();
 });
 
-test('changing open during forget uses the new value after forget completes', async t => {
+test('changing open during forget uses the new value after forget completes', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   const forgetting = f.airplay.forget();
@@ -290,7 +292,7 @@ test('changing open during forget uses the new value after forget completes', as
   f.oneSpare();
 });
 
-test('changing open during retry waits for the retry', async t => {
+test('changing open during retry waits for the retry', { skip: noFake }, async t => {
   const f = await fixture(t, fake, { quickExitMs: 5000, retryMs: 1000, codeMs: 400 });
   await f.spare();
   await f.command(0, 'crash');
@@ -303,7 +305,7 @@ test('changing open during retry waits for the retry', async t => {
   f.oneSpare();
 });
 
-test('a running spare stays when a lower number becomes free', async t => {
+test('a running spare stays when a lower number becomes free', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   const e = await f.start();
@@ -320,7 +322,7 @@ test('a running spare stays when a lower number becomes free', async t => {
 });
 
 for (const action of ['cancel', 'crash']) {
-  test('only one waiting copy exists through ' + action, async t => {
+  test('only one waiting copy exists through ' + action, { skip: noFake }, async t => {
     const f = await fixture(t, fake, { quickExitMs: 5000, retryMs: 300, codeMs: 3000 });
     await f.spare();
     const e = await f.start();
@@ -346,7 +348,7 @@ for (const action of ['cancel', 'crash']) {
   });
 }
 
-test('nine live copies leave no spare until a device leaves', async t => {
+test('nine live copies leave no spare until a device leaves', { skip: noFake }, async t => {
   const f = await fixture(t);
   let first = '';
   for (let n = 0; n < 9; n++) {
@@ -362,7 +364,7 @@ test('nine live copies leave no spare until a device leaves', async t => {
   f.oneSpare();
 });
 
-test('a code is shown, replaced and taken away', async t => {
+test('a code is shown, replaced and taken away', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   await f.command(0, 'code 1234');
@@ -375,7 +377,7 @@ test('a code is shown, replaced and taken away', async t => {
   assert.equal(f.events.filter(e => e.kind === 'code-gone').length, 1);
 });
 
-test('X ends mirroring and frees the copy', async t => {
+test('X ends mirroring and frees the copy', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   const e = await f.start();
@@ -384,7 +386,7 @@ test('X ends mirroring and frees the copy', async t => {
   assert.equal(f.airplay.disconnect(e.deviceId), false);
 });
 
-test('closing the picture ends the phone', async t => {
+test('closing the picture ends the phone', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   const e = await f.start();
@@ -392,7 +394,7 @@ test('closing the picture ends the phone', async t => {
   await until(() => f.events.some(event => event.kind === 'stopped' && event.deviceId === e.deviceId));
 });
 
-test('an iPhone that comes back on another copy replaces itself', async t => {
+test('an iPhone that comes back on another copy replaces itself', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   const old = await f.start();
@@ -404,7 +406,7 @@ test('an iPhone that comes back on another copy replaces itself', async t => {
   assert.deepEqual(events.map(e => e.kind), ['connected', 'stopped', 'connected']);
 });
 
-test("text sent by a device can't pass for a message", async t => {
+test("text sent by a device can't pass for a message", { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   await f.command(0, 'line x connection request from Fake (iPad) with deviceID = AA:BB:CC:DD:EE:FF');
@@ -415,7 +417,7 @@ test("text sent by a device can't pass for a message", async t => {
   assert.ok(!f.events.some(e => e.kind === 'connected'));
 });
 
-test('names are cleaned', async t => {
+test('names are cleaned', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   assert.equal((await f.start(0, phone, 'A (b) c')).name, 'A (b) c');
@@ -433,7 +435,7 @@ test("a program that can't start is reported and tried again later, not in a loo
   assert.ok(Date.now() - started >= 200);
 });
 
-test('a live copy crashing leaves the existing spare available', async t => {
+test('a live copy crashing leaves the existing spare available', { skip: noFake }, async t => {
   const live = await fixture(t, fake, { quickExitMs: 5000, retryMs: 300, codeMs: 100 });
   await live.spare();
   const phone = await live.start();
@@ -447,7 +449,7 @@ test('a live copy crashing leaves the existing spare available', async t => {
   await live.start(1, 'BB:BB:CC:DD:EE:FF', 'Second iPad');
 });
 
-test('forgetting deletes the keys and keeps live phones', async t => {
+test('forgetting deletes the keys and keeps live phones', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   const e = await f.start();
@@ -460,7 +462,7 @@ test('forgetting deletes the keys and keeps live phones', async t => {
   assert.ok(!f.events.some(event => event.kind === 'stopped' && event.deviceId === e.deviceId));
 });
 
-test('closing leaves nothing running', async t => {
+test('closing leaves nothing running', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   await f.start();
@@ -473,7 +475,7 @@ test('closing leaves nothing running', async t => {
   }
 });
 
-test('bundled GStreamer paths are set only when the plugin folder exists', async t => {
+test('bundled GStreamer paths are set only when the plugin folder exists', { skip: noFake }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'chill-bundle-'));
   const program = join(dir, 'uxplay');
   copyFileSync(fake, program);
@@ -500,7 +502,7 @@ test('bundled GStreamer paths are set only when the plugin folder exists', async
   assert.equal(f.history().filter(e => e.event === 'start').at(-1)!.env.GST_PLUGIN_SCANNER_1_0, join(dir, 'gst-plugin-scanner'));
 });
 
-test('a sound line calls onSound and bad lines do not', async t => {
+test('a sound line calls onSound and bad lines do not', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   await f.command(0, 'line chill sound 192.168.1.5 6001');
@@ -513,7 +515,7 @@ test('a sound line calls onSound and bad lines do not', async t => {
   assert.deepEqual(f.sounds, [['192.168.1.5', 6001], ['fe80::1', 1]]);
 });
 
-test('a wait line calls onSoundWait, bad ones do not, and it is not a sound line', async t => {
+test('a wait line calls onSoundWait, bad ones do not, and it is not a sound line', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   await f.command(0, 'line chill sound wait 192.168.1.5');
@@ -527,7 +529,7 @@ test('a wait line calls onSoundWait, bad ones do not, and it is not a sound line
   assert.deepEqual(f.sounds, []);
 });
 
-test('sound reaches a running copy, a live one next to a spare one, and only with a real address', async t => {
+test('sound reaches a running copy, a live one next to a spare one, and only with a real address', { skip: noFake }, async t => {
   const f = await fixture(t);
   await f.spare();
   f.airplay.sound('x');

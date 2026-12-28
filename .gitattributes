@@ -1,0 +1,2 @@
+# Git on Windows must not change line endings: the build scripts and chill.patch break.
+* -text

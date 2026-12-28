@@ -8,13 +8,26 @@ import type { KeyObject } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const program = fileURLToPath(new URL('../uxplay/out/uxplay', import.meta.url));
-const skip = existsSync(program) ? false : 'uxplay/build.sh has not been run';
+const win = process.platform === 'win32';
+const program = fileURLToPath(new URL(win ? '../uxplay/out/uxplay.exe' : '../uxplay/out/uxplay', import.meta.url));
+const skip = existsSync(program) ? false : 'UxPlay is not built (run uxplay/build.sh on Linux, build-mac.sh on Mac or build-windows.sh on Windows)';
+// The environment the app gives the helper (see airplay.ts); the registry lives in a temporary folder removed after the tests.
+const plugins = join(dirname(program), 'gstreamer-1.0');
+const registry = existsSync(plugins) ? mkdtempSync(join(tmpdir(), 'chill-registry-')) : '';
+const scanner = join(dirname(program), win ? 'gst-plugin-scanner.exe' : 'gst-plugin-scanner');
+const helperEnv: NodeJS.ProcessEnv = {
+  ...process.env, UXPLAYRC: win ? 'NUL' : '/dev/null',
+  ...(registry && { GST_PLUGIN_SYSTEM_PATH_1_0: plugins, GST_PLUGIN_PATH_1_0: '', GST_REGISTRY_1_0: join(registry, 'registry.bin'),
+    ...(existsSync(scanner) && { GST_PLUGIN_SCANNER_1_0: scanner }) }),
+};
+// A folder may still be in use just after a program ended on Windows.
+const remove = (path: string) => rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+after(() => { if (registry) remove(registry); });
 const raw = (key: KeyObject) => new Uint8Array(key.export({ type: 'spki', format: 'der' }) as Buffer).subarray(-32);
 const id = 'AA:BB:CC:DD:EE:FF';
 type Dict = Record<string, string | Buffer>;
@@ -134,12 +147,12 @@ async function uxplay(t: TestContext, port: number, remembered?: Buffer, open = 
   const dir = mkdtempSync(join(tmpdir(), 'chill-uxplay-'));
   if (remembered) writeFileSync(join(dir, 'clients'), `${remembered.toString('base64')},${id},Known\n`);
   const child = spawn(program, ['-n', 'Chill Test', '-nh', '-p', String(port), '-m', '02:11:22:33:44:66', '-key', join(dir, 'key'),
-    ...(open ? [] : ['-pin', '-reg', join(dir, 'clients')]), '-vs', '0', '-as', '0'], { env: { ...process.env, UXPLAYRC: '/dev/null' } });
+    ...(open ? [] : ['-pin', '-reg', join(dir, 'clients')]), '-vs', '0', '-as', '0'], { env: helperEnv });
   let output = '';
   child.stdout.setEncoding('utf8').on('data', text => { output += text; });
   t.after(async () => {
     if (child.exitCode === null) await new Promise(done => { child.once('exit', done); child.kill(); });
-    rmSync(dir, { recursive: true, force: true });
+    remove(dir);
   });
   const says = async (text: string | RegExp, ms = 5000) => {
     for (const until = Date.now() + ms; Date.now() < until; await new Promise(done => setTimeout(done, 20))) {
@@ -221,10 +234,10 @@ test('stdin EOF stops UxPlay and withdraws its advertisement', { skip }, async t
   const name = 'Chill EOF ' + process.pid;
   const records: { name: string; ttl: number; type: string; data: string }[] = [];
   mdns.on('response', (packet: { answers: typeof records }) => records.push(...packet.answers));
-  t.after(() => { mdns.destroy(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { mdns.destroy(); remove(dir); });
   const args = ['-n', name, '-nh', '-p', '27240', '-m', '02:11:22:33:44:67',
     '-key', join(dir, 'key'), '-vs', '0', '-as', '0'];
-  const child = spawn(program, args, { env: { ...process.env, UXPLAYRC: '/dev/null', CHILL_STDIN: '1' } });
+  const child = spawn(program, args, { env: { ...helperEnv, CHILL_STDIN: '1' } });
   t.after(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
   const exited = once(child, 'exit');
   const advertised = (ttl: boolean) => records.some(r => r.type === 'PTR' && r.name === '_airplay._tcp.local' &&
@@ -257,8 +270,8 @@ test('UxPlay answers on port + 7 when port + 1 is taken', { skip }, async t => {
 test('without CHILL_STDIN closing stdin leaves UxPlay running', { skip }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'chill-no-eof-'));
   const child = spawn(program, ['-n', 'Chill No EOF', '-nh', '-p', '27230', '-key', join(dir, 'key'), '-vs', '0', '-as', '0'],
-    { env: { ...process.env, UXPLAYRC: '/dev/null', CHILL_STDIN: '' } });
-  t.after(async () => { if (child.exitCode === null) { const exited = once(child, 'exit'); child.kill(); await exited; } rmSync(dir, { recursive: true, force: true }); });
+    { env: { ...helperEnv, CHILL_STDIN: '' } });
+  t.after(async () => { if (child.exitCode === null) { const exited = once(child, 'exit'); child.kill(); await exited; } remove(dir); });
   child.stdin.end();
   let output = '';
   child.stdout.on('data', chunk => { output += chunk; });
@@ -275,16 +288,16 @@ test('SIGKILL of the parent ends UxPlay', { skip: skip || (process.platform !== 
   const parent = spawn(process.execPath, ['-e', `
     const child = require('node:child_process').spawn(process.argv[1], ['-n', 'Chill Parent', '-nh', '-p', '27220',
       '-key', process.argv[2], '-vs', '0', '-as', '0'], { stdio: ['pipe', 'inherit', 'inherit'],
-      env: { ...process.env, UXPLAYRC: '/dev/null', CHILL_STDIN: '1' } });
+      env: process.env });
     console.log('PID=' + child.pid);
-  `, program, join(dir, 'key')]);
+  `, program, join(dir, 'key')], { env: { ...helperEnv, CHILL_STDIN: '1' } });
   let output = '';
   parent.stdout.on('data', chunk => { output += chunk; });
   t.after(() => {
     if (parent.exitCode === null && parent.signalCode === null) parent.kill('SIGKILL');
     const pid = Number(/PID=(\d+)/.exec(output)?.[1]);
     if (pid && alive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
-    rmSync(dir, { recursive: true, force: true });
+    remove(dir);
   });
   for (let n = 0; n < 50 && !output.includes('Initialized server socket'); n++) await new Promise(resolve => setTimeout(resolve, 100));
   assert.match(output, /Initialized server socket/);
@@ -340,13 +353,13 @@ const transport = 'Transport: RTP/AVP/UDP;unicast;mode=screen;interleaved=0-1;ti
 async function sound(t: TestContext, port: number, variable: boolean) {
   const dir = mkdtempSync(join(tmpdir(), 'chill-sound-'));
   const child = spawn(program, ['-n', 'Chill Sound', '-nh', '-p', String(port), '-m', '02:11:22:33:44:68', '-key', join(dir, 'key'), '-vs', '0', '-as', '0'],
-    { env: { ...process.env, UXPLAYRC: '/dev/null', CHILL_STDIN: '1', ...(variable ? { CHILL_SOUND_PORT: String(port + 100) } : {}) } });
+    { env: { ...helperEnv, CHILL_STDIN: '1', ...(variable ? { CHILL_SOUND_PORT: String(port + 100) } : {}) } });
   let output = '';
   child.stdout.setEncoding('utf8').on('data', text => { output += text; });
   child.stdin.on('error', () => {});
   t.after(async () => {
     if (child.exitCode === null) await new Promise(done => { child.once('exit', done); child.stdin.end(); child.kill(); });
-    rmSync(dir, { recursive: true, force: true });
+    remove(dir);
   });
   for (let n = 0; n < 50 && !output.includes('Initialized server socket'); n++) await new Promise(done => setTimeout(done, 100));
   assert.match(output, /Initialized server socket/);

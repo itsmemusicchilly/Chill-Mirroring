@@ -21,6 +21,16 @@ test('only Wi-Fi and cable addresses are offered to phones, not containers or VP
   assert.deepEqual(lanAddresses(cards), ['192.168.1.20', '10.0.0.5']);
 });
 
+test('virtual cards on Windows and VPNs on a Mac are not offered to phones', () => {
+  assert.deepEqual(lanAddresses({
+    'vEthernet (Default Switch)': [v4('172.20.0.1')],
+    'VMware Network Adapter VMnet8': [v4('192.168.183.1')],
+    'VirtualBox Host-Only Network': [v4('192.168.56.1')],
+    utun4: [v4('10.8.0.2')], bridge100: [v4('192.168.64.1')],
+    'Wi-Fi': [v4('192.168.1.20')], Ethernet: [v4('10.0.0.5')], en0: [v4('192.168.1.21')],
+  }), ['192.168.1.20', '10.0.0.5', '192.168.1.21']);
+});
+
 test('the announcement drops every address a phone cannot use and keeps the rest', () => {
   const srv = { type: 'SRV', name: 'pc._chillmirroring._tcp.local', data: {} };
   const records = [srv, ...['192.168.1.20', '10.201.1.1'].map(data => ({ type: 'A', name: 'pc.local', data })),
