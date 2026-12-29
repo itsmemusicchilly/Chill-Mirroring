@@ -258,8 +258,9 @@ test('stdin EOF stops UxPlay and withdraws its advertisement', { skip }, async t
 test('UxPlay answers on port + 7 when port + 1 is taken', { skip }, async t => {
   const base = 27310;
   // Node shares the port of an outgoing connection with other programs, so a listening server stands in for it.
+  // It takes every address, as a Mac lets UxPlay share a port that is only taken on one.
   const holder = createServer(socket => socket.destroy());
-  await new Promise<void>(resolve => holder.listen(base + 1, '127.0.0.1', resolve));
+  await new Promise<void>(resolve => holder.listen(base + 1, '0.0.0.0', resolve));
   t.after(() => holder.close());
   await uxplay(t, base);
   const b = await dial(base + 7);

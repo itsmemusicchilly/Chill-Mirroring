@@ -132,6 +132,7 @@ jobs:
       - name: Check, test and package
         run: |
           export PATH="/Library/Frameworks/GStreamer.framework/Commands:$PATH"
+          sudo ifconfig lo0 alias 127.0.0.2 up # the tests use a second local address, which a Mac lacks
           npx --no-install tsc --noEmit
           node --test "test/*.test.ts"
           npm run dist:mac
