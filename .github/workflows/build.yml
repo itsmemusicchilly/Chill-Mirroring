@@ -153,7 +153,9 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - name: Install UxPlay dependencies
         run: |
-          brew install cmake libplist openssl@3
+          # Homebrew has no ready packages for Intel any more, and building these two there takes too long.
+          if [[ $(uname -m) == arm64 ]]; then brew install cmake openssl@3; fi
+          brew install libplist
           cd "$RUNNER_TEMP"
           url=https://gstreamer.freedesktop.org/data/pkg/osx/1.28.10
           runtime=gstreamer-1.0-1.28.10-universal.pkg
