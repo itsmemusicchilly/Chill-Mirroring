@@ -18,7 +18,8 @@ const phone = 'AA:BB:CC:DD:EE:FF';
 // Windows cannot start test/fake-uxplay.mjs through its #! line, so the tests that need it to start are skipped there.
 const noFake = process.platform === 'win32' ? 'Windows cannot start test/fake-uxplay.mjs through its #! line' : false;
 
-async function until(check: () => boolean, timeout = 5000) {
+// Patient, as a slow Mac needed 7 s for the first start of GStreamer and struggles to play nine iPads at once.
+async function until(check: () => boolean, timeout = 20000) {
   const end = Date.now() + timeout;
   while (!check()) {
     assert.ok(Date.now() < end, 'timed out waiting for event');
@@ -195,8 +196,7 @@ test('the spare is announced, and an iPhone that starts becomes a connected phon
   assert.equal(e.name, 'My iPad');
   assert.match(e.deviceId, /^[\da-f-]{36}$/);
   assert.match(e.slot, /^[\da-f-]{36}$/);
-  // The first start of GStreamer on a computer lists all its plugins, which took 7 s on a slow Mac.
-  await until(() => f.media.has('video') && f.media.has('audio'), 20000);
+  await until(() => f.media.has('video') && f.media.has('audio'));
 });
 
 test('every copy has the original identity and a different port', { skip: noFake }, async t => {
