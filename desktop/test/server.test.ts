@@ -148,7 +148,9 @@ test('hello deadline, oversize and fourth waiting connection close independently
   const large = await f.connect();
   const largeClosed = once(large.ws, 'close');
   large.send({ ...hello, name: 'x'.repeat(3 * 1024 * 1024) });
-  assert.equal((await largeClosed)[0], 1009);
+  // Windows drops what was not read yet when the server cuts the connection, so the code can get lost.
+  const code = (await largeClosed)[0];
+  assert.ok(code === 1009 || (process.platform === 'win32' && code === 1006), `closed with ${code}`);
   const silent = await f.connect();
   await until(() => silent.ws.readyState === WebSocket.CLOSED);
   assert.ok(waiters.every(p => p.ws.readyState === WebSocket.OPEN));

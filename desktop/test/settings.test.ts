@@ -8,6 +8,9 @@ import { X509Certificate, createPrivateKey } from 'node:crypto';
 import { loadSettings, saveSettings } from '../src/main/settings.ts';
 import { loadOrCreateCert } from '../src/main/cert.ts';
 
+// Windows has no such file modes; there the user's own profile folder keeps others out.
+const win = process.platform === 'win32';
+
 test('damaged JSON is preserved and defaults are returned with a warning', t => {
   const dir = mkdtempSync(join(tmpdir(), 'chill-settings-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -59,7 +62,7 @@ test('certificate is reusable, RSA 2048, valid for ten years and key is private'
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const pair = await loadOrCreateCert(dir);
   assert.deepEqual(await loadOrCreateCert(dir), pair);
-  assert.equal(statSync(join(dir, 'key.pem')).mode & 0o777, 0o600);
+  if (!win) assert.equal(statSync(join(dir, 'key.pem')).mode & 0o777, 0o600);
   const cert = new X509Certificate(pair.cert);
   assert.equal(cert.subject, 'CN=Chill Mirroring');
   assert.equal(createPrivateKey(pair.key).asymmetricKeyDetails?.modulusLength, 2048);
@@ -100,7 +103,7 @@ test('invalid or mismatched certificate files are regenerated', async t => {
   writeFileSync(keyPath, 'invalid key');
   const valid = await loadOrCreateCert(dir);
   assert.ok(new X509Certificate(valid.cert).checkPrivateKey(createPrivateKey(valid.key)));
-  assert.equal(statSync(keyPath).mode & 0o777, 0o600);
+  if (!win) assert.equal(statSync(keyPath).mode & 0o777, 0o600);
 });
 
 

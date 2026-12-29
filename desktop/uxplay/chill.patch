@@ -567,3 +567,12 @@ diff --git a/uxplay.cpp b/uxplay.cpp
      std::vector<char> server_hw_addr;
      std::string config_file = "";
  
+@@ -3848,6 +3916,8 @@ int main (int argc, char *argv[]) {
+         goto reconnect;
+     } else {
+         LOGI("Stopping RAOP Server...");
++        /* Chill Mirroring: say goodbye first, as stopping the server also stops all networking on Windows. */
++        unregister_dnssd();
+         stop_raop_server();
+         stop_dnssd();
+     }
