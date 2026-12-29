@@ -234,13 +234,17 @@ test('stdin EOF stops UxPlay and withdraws its advertisement', { skip }, async t
   const name = 'Chill EOF ' + process.pid;
   const records: { name: string; ttl: number; type: string; data: string }[] = [];
   mdns.on('response', (packet: { answers: typeof records }) => records.push(...packet.answers));
-  t.after(() => { mdns.destroy(); remove(dir); });
+  // A Mac can keep programs off multicast, so there its own name service is asked, which UxPlay uses too.
+  const browse = process.platform === 'darwin' ? spawn('dns-sd', ['-B', '_airplay._tcp', 'local']) : undefined;
+  let browsed = '';
+  browse?.stdout.on('data', data => { browsed += data; });
+  t.after(() => { browse?.kill(); mdns.destroy(); remove(dir); });
   const args = ['-n', name, '-nh', '-p', '27240', '-m', '02:11:22:33:44:67',
     '-key', join(dir, 'key'), '-vs', '0', '-as', '0'];
   const child = spawn(program, args, { env: { ...helperEnv, CHILL_STDIN: '1' } });
   t.after(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
   const exited = once(child, 'exit');
-  const advertised = (ttl: boolean) => records.some(r => r.type === 'PTR' && r.name === '_airplay._tcp.local' &&
+  const advertised = (ttl: boolean) => browse ? new RegExp(`${ttl ? 'Add' : 'Rmv'} .*${name}`).test(browsed) : records.some(r => r.type === 'PTR' && r.name === '_airplay._tcp.local' &&
     r.data.includes(name) && (r.ttl > 0) === ttl);
   for (let n = 0; n < 50 && !advertised(true); n++) {
     mdns.query('_airplay._tcp.local', 'PTR');

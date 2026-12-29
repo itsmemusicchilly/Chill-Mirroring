@@ -195,7 +195,8 @@ test('the spare is announced, and an iPhone that starts becomes a connected phon
   assert.equal(e.name, 'My iPad');
   assert.match(e.deviceId, /^[\da-f-]{36}$/);
   assert.match(e.slot, /^[\da-f-]{36}$/);
-  await until(() => f.media.has('video') && f.media.has('audio'));
+  // The first start of GStreamer on a computer lists all its plugins, which took 7 s on a slow Mac.
+  await until(() => f.media.has('video') && f.media.has('audio'), 20000);
 });
 
 test('every copy has the original identity and a different port', { skip: noFake }, async t => {
