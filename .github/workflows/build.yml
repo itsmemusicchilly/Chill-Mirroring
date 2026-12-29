@@ -12,7 +12,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-${{ github.ref }}-${{ inputs.system }}
@@ -23,8 +23,44 @@ defaults:
     working-directory: desktop
 
 jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency: draft-release # two runs at once would each create a draft
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      draft: ${{ steps.release.outputs.draft }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare draft release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>&1); then
+            if [[ "$draft" == false ]]; then
+              echo "::warning::$tag is already published. Raise the version in desktop/package.json."
+            else
+              gh release edit "$tag" --target "$GITHUB_SHA" # publishing puts the tag on this commit
+            fi
+          elif [[ "$draft" == 'release not found' ]]; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Chill Mirroring $version" --notes "Desktop installers for $version."
+            draft=true
+          else
+            echo "$draft" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
+
   windows:
-    if: github.event_name == 'push' || inputs.system == 'all' || inputs.system == 'windows'
+    needs: release
+    if: needs.release.outputs.draft == 'true' && (github.event_name == 'push' || inputs.system == 'all' || inputs.system == 'windows')
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -74,14 +110,19 @@ jobs:
           $program = @(Get-ChildItem "$env:LOCALAPPDATA\Programs" -Filter 'Chill Mirroring.exe' -Recurse -File)
           if ($program.Count -ne 1) { throw 'Expected one installed Chill Mirroring.exe' }
           node test/smoke.ts $program[0].FullName smoke-windows.png
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows
-          path: desktop/build/chill-mirroring-setup_*.exe
-          if-no-files-found: error
-          retention-days: 7
+      - name: Upload Windows installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          tag: ${{ needs.release.outputs.tag }}
+        run: |
+          shopt -s failglob
+          [[ $(gh release view "$tag" --json isDraft --jq .isDraft) == true ]]
+          gh release upload "$tag" build/chill-mirroring-setup_*.exe --clobber
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
+        continue-on-error: true
         with:
           name: smoke-windows
           path: desktop/smoke-windows.png
@@ -89,7 +130,8 @@ jobs:
           retention-days: 7
 
   mac:
-    if: github.event_name == 'push' || inputs.system != 'windows'
+    needs: release
+    if: needs.release.outputs.draft == 'true' && (github.event_name == 'push' || inputs.system != 'windows')
     strategy:
       fail-fast: false
       matrix:
@@ -148,14 +190,18 @@ jobs:
           hdiutil detach "$mount"
           codesign --verify --deep --strict "$app"
           node test/smoke.ts "$app/Contents/MacOS/Chill Mirroring" smoke-mac-${{ matrix.name }}.png
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mac-${{ matrix.name }}
-          path: desktop/build/*.dmg
-          if-no-files-found: error
-          retention-days: 7
+      - name: Upload Mac installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          tag: ${{ needs.release.outputs.tag }}
+        run: |
+          shopt -s failglob
+          [[ $(gh release view "$tag" --json isDraft --jq .isDraft) == true ]]
+          gh release upload "$tag" build/*.dmg --clobber
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
+        continue-on-error: true
         with:
           name: smoke-mac-${{ matrix.name }}
           path: desktop/smoke-mac-${{ matrix.name }}.png

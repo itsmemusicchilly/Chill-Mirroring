@@ -154,7 +154,7 @@ npm install && npm run dist
 
 The installer ends up in `desktop/build/`. `npm test` runs the quick tests; `npm run e2e` tests the real window with simulated phones and needs Google Chrome.
 
-For Windows and Mac, `.github/workflows/build.yml` does the same on GitHub's own machines: on the repository's **Actions** page, choose **Build desktop installers**, then **Run workflow**, and download the installer from the finished run. A Mac version can only be built on a Mac.
+For Windows and Mac, `.github/workflows/build.yml` does the same on GitHub's own machines: on the repository's **Actions** page, choose **Build desktop installers**, then **Run workflow**. The installers end up in a draft on the **Releases** page, which only people who can change the repository see until you publish it. Once a version is published its installers are never replaced, so raise `version` in `desktop/package.json` before building again. A Mac version can only be built on a Mac.
 
 Phone app, in `android/` (JDK 21 and the Android SDK):
 
