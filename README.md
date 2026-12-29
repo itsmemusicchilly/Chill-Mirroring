@@ -6,9 +6,11 @@ Shows the screens of your phones and tablets on your computer, several at once, 
 
 - **Works now:** Linux computer, Android 10 or newer. Tested so far on one real phone (Infinix NOTE 40), an Android 14 emulator, and with nine simulated phones for 10 minutes.
 - **New:** iPhone and iPad. Also Android phones with the Mirroring360 Sender app. Four real Apple devices and two Android phones with Mirroring360 shared at the same time (2026-12-27). Picture and sound together work with Mirroring360 on a real Samsung phone. Not yet tried with a real iPhone.
-- **Not yet:** Windows and Mac. The automatic build for both is written, but it has not run yet, so there is nothing to install. The steps below are for when it has.
+- **New:** Windows and Mac. Built and tested on GitHub's own machines (2026-12-29): the automatic tests pass, and the installed app starts. Not yet tried there with a real phone.
 
 ## Install
+
+Download the file for your computer, and the one for your Android phone, from the [latest release](https://github.com/itsmemusicchilly/Chill-Mirroring/releases/latest).
 
 **Computer (Ubuntu or Debian)**
 
